@@ -1,0 +1,216 @@
+// Lop bao ve cho lenh ghi AMIS Ke toan (rut ra tu van hanh thu tren du lieu dung thu, 12/2026):
+// 1. AMIS bo qua KHONG BAO LOI cac ban ghi thieu branch_id: API van tra "da ghi nhan vao hang doi".
+//    -> Tu dien branch_id (va org_company_code) neu thieu.
+// 2. "Success: true" chi co nghia la MISA da nhan vao hang doi, khong co nghia du lieu da vao so.
+//    -> Voi danh muc: tu doc lai de xac nhan. Voi chung tu: khong co API doc lai, phai kiem tra
+//       qua callback (webhook da duoc MISA duyet) hoac tren giao dien AMIS.
+import { env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
+
+// Duong dan duoc chuan hoa (bo dau / cuoi, khong phan biet hoa thuong) truoc khi so khop.
+const SAVE_DICT = /^\/amiskt\/v1\/save_dictionary\/*$/i;
+const SAVE_VOUCHER = /^\/(amiskt|asp)\/v1\/save\/*$/i;
+
+// dictionary_type khi ghi -> [data_type khi doc, cac truong dung de doi chieu].
+// Luu y: AMIS co the tu cap id moi (kiem thu 12/2026: don vi tinh khong giu unit_id gui len),
+// nen doi chieu ca theo ma / ten nghiep vu, khong chi theo id.
+const DICT_VERIFY = {
+  1: [1, ["account_object_code", "account_object_id"]],
+  3: [2, ["inventory_item_code", "inventory_item_id"]],
+  4: [14, ["inventory_category_code", "inventory_category_id"]],
+  5: [3, ["stock_code", "stock_id"]],
+  6: [4, ["unit_name", "unit_id"]],
+  7: [8, ["bank_account_number", "bank_account_id"]],
+  13: [10, ["project_work_code", "project_work_id"]],
+};
+const norm = (v) => String(v ?? "").trim().toLowerCase();
+
+// AMIS Ke toan: save_dictionary + save. MISA ASP: save (cung cau truc voucher, cung co branch_id).
+export const isAmisktWrite = (code, pathname) => {
+  const p = pathname;
+  if (code === "AMISKT") return SAVE_DICT.test(p) || /^\/amiskt\/v1\/save\/*$/i.test(p);
+  if (code === "ASP") return /^\/asp\/v1\/save\/*$/i.test(p);
+  return false;
+};
+const isAsp = (pathname) => /^\/asp\//i.test(pathname);
+
+let branchCache = null;
+
+// readDict(data_type) -> mang ban ghi (da giai ma)
+// Chi dung cho DANH MUC (doan tu co cau to chuc). Chung tu KHONG BAO GIO doan branch_id.
+async function guessBranch(readDict) {
+  if (env("AMISKT_BRANCH_ID")) return { id: env("AMISKT_BRANCH_ID"), source: "cấu hình AMISKT_BRANCH_ID" };
+  if (branchCache) return branchCache;
+  const org = (await readDict(6)) || [];
+  const root = org.find((o) => !o.parent_id) || org[0];
+  if (root?.organization_unit_id) return (branchCache = { id: root.organization_unit_id, source: "đoán từ đơn vị gốc trong cơ cấu tổ chức" });
+  const objs = (await readDict(1)) || [];
+  const withBranch = objs.find((o) => o.branch_id);
+  if (withBranch) return (branchCache = { id: withBranch.branch_id, source: "đoán từ branch_id của một đối tượng có sẵn" });
+  return null;
+}
+
+// Tra ve { body, notes }: body da dien branch_id, org_company_code neu thieu.
+//  - Danh muc: thieu branch_id thi doan (cho phep), ghi ro branch nao trong notes.
+//  - Chung tu: KHONG doan. Phai co AMISKT_BRANCH_ID / ASP_BRANCH_ID hoac branch_id trong tung chung tu, neu khong thi tu choi (nem loi).
+export async function prepareBody(pathname, body, readDict) {
+  const notes = [];
+  if (Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON dạng { org_company_code, voucher: [...] } hoặc { org_company_code, dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
+  if (!body || typeof body !== "object") return { body, notes };
+  const b = structuredClone(body);
+  const asp = isAsp(pathname);
+  const P = asp ? "ASP" : "AMISKT";
+  if (!b.org_company_code) {
+    b.org_company_code = asp ? env("ASP_ORG_CODE", DEFAULT_ORG_CODE) : amisktOrgCode();
+    notes.push("Đã tự điền org_company_code từ cấu hình.");
+  }
+  const isDict = SAVE_DICT.test(pathname);
+  const items = isDict ? b.dictionary : b.voucher;
+  if (!isDict && !Array.isArray(items)) notes.push("CẢNH BÁO: body không có mảng voucher.");
+  if (Array.isArray(items) && items.some((x) => x && !x.branch_id)) {
+    const missing = items.filter((x) => x && !x.branch_id).length;
+    if (isDict) {
+      const br = await guessBranch(readDict);
+      if (br) {
+        for (const x of items) if (x && !x.branch_id) x.branch_id = br.id;
+        notes.push(`Đã tự điền branch_id=${br.id} (${br.source}) cho ${missing} bản ghi (AMIS bỏ qua không báo lỗi nếu thiếu trường này). Kiểm tra đúng chi nhánh trước khi xác nhận.`);
+      } else {
+        notes.push("CẢNH BÁO: không tìm được branch_id. Bản ghi thiếu branch_id sẽ bị AMIS bỏ qua mà không báo lỗi. Đặt AMISKT_BRANCH_ID trong cấu hình.");
+      }
+    } else if (env(`${P}_BRANCH_ID`)) {
+      for (const x of items) if (x && !x.branch_id) x.branch_id = env(`${P}_BRANCH_ID`);
+      notes.push(`Đã điền branch_id=${env(`${P}_BRANCH_ID`)} (từ cấu hình ${P}_BRANCH_ID) cho ${missing} chứng từ.`);
+    } else {
+      throw new Error(`${missing} chứng từ thiếu branch_id. Với chứng từ, MCP KHÔNG tự đoán chi nhánh (đoán sai sẽ ghi nhầm hoặc bị bỏ qua không báo lỗi). Đặt ${P}_BRANCH_ID trong cấu hình MCP, hoặc điền branch_id vào từng chứng từ.`);
+    }
+  }
+  return { body: b, notes };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_VERIFY_MS = 30000; // tong thoi gian cho toi da
+const PAGE = 1000;
+
+const TIMEOUT = Symbol("timeout");
+// Cho readDict toi da toi han chot; qua han thi bo cuoc (tra TIMEOUT), khong de treo.
+const withDeadline = (p, deadline) => {
+  const left = deadline - Date.now();
+  if (left <= 0) return Promise.resolve(TIMEOUT);
+  let t;
+  return Promise.race([Promise.resolve(p), new Promise((r) => { t = setTimeout(() => r(TIMEOUT), left); })]).finally(() => clearTimeout(t));
+};
+
+// Doc het mot danh muc theo trang (skip/take), toi da 10 trang, dung khi het han chot.
+// Tra ve { rows, complete }: complete=false neu bi cat (het gio hoac cham tran 10 trang).
+async function readAll(readDict, dt, deadline) {
+  const all = [];
+  let prevFirst = null;
+  for (let page = 0; page < 10; page++) {
+    const rows = await withDeadline(readDict(dt, PAGE, page * PAGE), deadline);
+    if (rows === TIMEOUT) return { rows: all, complete: false };
+    const list = rows || [];
+    if (!list.length) return { rows: all, complete: true };
+    const first = JSON.stringify(list[0]);
+    if (first === prevFirst) return { rows: all, complete: true }; // nguon khong ho tro skip -> tranh lap vo han
+    prevFirst = first;
+    all.push(...list);
+    if (list.length < PAGE) return { rows: all, complete: true };
+  }
+  return { rows: all, complete: false };
+}
+
+// Cac truong doi chieu: ma (hoac ten voi don vi tinh), ten (neu co) va id.
+const NAME_FIELD = { 1: "account_object_name", 3: "inventory_item_name", 4: "inventory_category_name", 5: "stock_name" };
+
+function buildWants(body) {
+  const items = Array.isArray(body?.dictionary) ? body.dictionary : [];
+  const wants = []; // { dt, key, fields, name }
+  const skipped = [];
+  for (const x of items) {
+    const type = Number(x?.dictionary_type);
+    const m = DICT_VERIFY[type];
+    const fields = m ? m[1].filter((f) => x?.[f]) : [];
+    if (!fields.length) { skipped.push(x?.dictionary_type); continue; }
+    const nf = NAME_FIELD[type];
+    wants.push({ dt: m[0], codeField: fields[0], fields: Object.fromEntries(fields.map((f) => [f, norm(x[f])])), nameField: nf && x?.[nf] ? nf : null, name: nf && x?.[nf] ? norm(x[nf]) : null });
+  }
+  return { wants, skipped };
+}
+
+// Khop 1 ban ghi doc ve voi 1 ban ghi can kiem tra:
+// co ma (truong dau) thi phai khop ma VA ten (neu ca hai co) ; chi co id thi khop id.
+function rowMatches(row, w) {
+  const f = Object.entries(w.fields);
+  const code = f.find(([k]) => k === w.codeField);
+  if (code && !/_id$/.test(code[0])) {
+    if (norm(row?.[code[0]]) !== code[1]) return false;
+    if (w.nameField && w.name && row?.[w.nameField] !== undefined && norm(row[w.nameField]) !== w.name) return false;
+    return true;
+  }
+  return f.some(([k, v]) => norm(row?.[k]) === v);
+}
+
+const rowsFor = async (readDict, wants, deadline) => {
+  const rows = {};
+  let complete = true;
+  for (const dt of new Set(wants.map((w) => w.dt))) {
+    const r = await readAll(readDict, dt, deadline);
+    rows[dt] = r.rows;
+    if (!r.complete) complete = false;
+  }
+  return { rows, complete };
+};
+
+// Chup TRUOC khi ghi: ban ghi nao da co san (de khong tinh la "vua ghi thanh cong").
+// Tra ve null neu khong chup duoc (khi do verifyWrite se khong ket luan).
+export async function snapshotBefore(pathname, body, readDict) {
+  if (!SAVE_DICT.test(pathname)) return { present: [] };
+  const { wants } = buildWants(body);
+  if (!wants.length) return { present: [] };
+  const { rows, complete } = await rowsFor(readDict, wants, Date.now() + MAX_VERIFY_MS);
+  if (!complete) return null; // doc chua het danh muc: khong the noi ban ghi nao da co san
+  return { present: wants.map((w) => rows[w.dt].some((r) => rowMatches(r, w))) };
+}
+
+// Sau khi ghi thanh cong (vao hang doi): xac nhan du lieu that su vao AMIS.
+// `before` (tu snapshotBefore): chi dem ban ghi KHONG co san truoc khi ghi. before === undefined: coi nhu rong (kiem thu).
+export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs = 5000, before, maxMs = MAX_VERIFY_MS } = {}) {
+  if (SAVE_VOUCHER.test(pathname)) {
+    return {
+      verified: "khong_tu_kiem_duoc",
+      note: "AMIS Kế toán / MISA ASP không có API đọc lại chứng từ. \"Success\" chỉ có nghĩa là đã vào hàng đợi. Kiểm tra kết quả qua callback (webhook đã được MISA duyệt, xem amiskt_callback_results) hoặc trên giao diện AMIS trước khi coi là xong.",
+    };
+  }
+  const { wants, skipped } = buildWants(body);
+  const sk = skipped.length ? skipped : undefined;
+  if (!wants.length) return { verified: "khong_tu_kiem_duoc", note: "Loại danh mục này chưa có cách đọc lại tự động; kiểm tra trên AMIS.", skipped_dictionary_types: skipped };
+  if (before === null) return { verified: "khong_tu_kiem_duoc", note: "Không chụp được dữ liệu trước khi ghi nên không thể phân biệt bản ghi mới với bản đã có sẵn; kiểm tra trên AMIS.", skipped_dictionary_types: sk };
+  const pre = before?.present || [];
+  const todo = wants.map((w, i) => i).filter((i) => !pre[i]);
+  const already = wants.length - todo.length;
+  if (!todo.length) return { verified: "khong_tu_kiem_duoc", note: `Cả ${wants.length} bản ghi đã tồn tại trước khi ghi nên không thể xác nhận bản ghi mới; kiểm tra trên AMIS.`, skipped_dictionary_types: sk };
+  const start = Date.now();
+  const deadline = start + maxMs;
+  const found = new Set();
+  let waited = 0;
+  let timedOut = false;
+  for (let i = 0; i < tries && found.size < todo.length; i++) {
+    if (Date.now() + waitMs >= deadline) { timedOut = true; break; }
+    await sleep(waitMs);
+    waited += waitMs;
+    const { rows, complete } = await rowsFor(readDict, todo.map((k) => wants[k]), deadline);
+    for (const k of todo) if (rows[wants[k].dt].some((r) => rowMatches(r, wants[k]))) found.add(k);
+    if (!complete && found.size < todo.length) { timedOut = true; break; }
+  }
+  const extra = already ? ` (${already} bản ghi đã có sẵn trước khi ghi, không tính)` : "";
+  return found.size === todo.length
+    ? { verified: true, note: `Đã đọc lại thấy đủ ${todo.length}/${todo.length} bản ghi mới trong AMIS${extra}.` }
+    : {
+        verified: false,
+        found: found.size,
+        expected: todo.length,
+        note: timedOut
+          ? `chưa kiểm xong trong thời gian cho phép (thấy ${found.size}/${todo.length} bản ghi mới${extra}); kiểm tra trên AMIS hoặc xem amiskt_callback_results.`
+          : `Sau ${Math.round(waited / 1000)} giây mới thấy ${found.size}/${todo.length} bản ghi mới${extra}. AMIS có thể đã bỏ qua bản ghi lỗi mà không báo; xem amiskt_callback_results hoặc callback.`,
+        skipped_dictionary_types: sk,
+      };
+}

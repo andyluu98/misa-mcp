@@ -1,0 +1,26 @@
+{
+  "name": "misa-mcp",
+  "version": "0.1.0",
+  "description": "MCP server kết nối Claude với toàn bộ Open API của MISA: AMIS Kế toán, meInvoice, Xử lý hóa đơn, AMIS CRM, MISA ASP, eSign, WeSign",
+  "type": "module",
+  "bin": {
+    "misa-mcp": "src/index.js"
+  },
+  "main": "src/index.js",
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node scripts/self-check.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.23.8"
+  }
+}
