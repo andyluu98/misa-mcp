@@ -154,16 +154,65 @@ function checkQuery(q) {
     if (!["string", "number", "boolean"].includes(typeof v)) throw new Error(`Giá trị query "${k}" phải là chuỗi, số hoặc true/false.`);
   }
 }
-// Quet cac token so trong chuoi JSON (bo qua noi dung chuoi): so nguyen ngoai khoang an toan hoac khong huu han
-// se bi JSON.parse doi tham lang (9007199254740993 -> ...992, 1e999 -> Infinity -> null), nen tu choi.
+// Quet TUYEN TINH cac token so trong chuoi JSON (theo doi trang thai trong chuoi/escape).
+// So nguyen ngoai khoang an toan, khong huu han, hoac thap phan mat chinh xac khi JSON.parse (-> double) se bi
+// doi tham lang, nen tu choi. Chuoi mo ma khong dong => JSON khong hop le.
+function plainDigits(tok) {
+  // Tra ve { neg, digits, exp10 } sao cho gia tri = (neg?-1:1) * 0.digits * 10^exp10, digits bo so 0 dau/cuoi.
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(tok);
+  if (!m) return null;
+  const int = m[2], frac = m[3] || "", e = Number(m[4] || 0);
+  let digits = int + frac;
+  let exp10 = int.length + e;
+  const lead = digits.match(/^0*/)[0].length;
+  digits = digits.slice(lead); exp10 -= lead;
+  digits = digits.replace(/0+$/, "");
+  if (!digits) return { neg: false, digits: "", exp10: 0 };
+  return { neg: m[1] === "-", digits, exp10 };
+}
+function sameValue(tok, n) {
+  const a = plainDigits(tok);
+  const b = plainDigits(String(n));
+  return !!a && !!b && a.neg === b.neg && a.digits === b.digits && a.exp10 === b.exp10;
+}
+function checkNumberToken(tok) {
+  const n = Number(tok);
+  if (!Number.isFinite(n)) throw new Error(`body chứa số không hữu hạn (${tok.slice(0, 30)}): MCP không gửi được vì sẽ bị đổi thành null. Dùng số hợp lệ hoặc chuỗi.`);
+  if (/^-?\d+$/.test(tok)) {
+    if (!Number.isSafeInteger(n)) throw new Error(`body chứa số nguyên ${tok.slice(0, 30)} vượt phạm vi an toàn của JSON (±9007199254740991): giá trị sẽ bị đổi thầm lặng. Truyền số đó dưới dạng chuỗi ("${tok.slice(0, 30)}").`);
+    return;
+  }
+  if (tok.length > 400 || !sameValue(tok, n)) throw new Error(`body chứa số ${tok.slice(0, 30)} mất độ chính xác khi gửi (JSON dùng số thực 64-bit, tối đa khoảng 15 chữ số có nghĩa): giá trị sẽ bị đổi thầm lặng. Truyền số đó dưới dạng chuỗi hoặc làm tròn bớt.`);
+}
 function checkJsonNumbers(str) {
-  const any = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-  for (const m of str.matchAll(any)) {
-    const tok = m[0];
-    if (tok[0] === '"') continue;
-    const n = Number(tok);
-    if (!Number.isFinite(n)) throw new Error(`body chứa số không hữu hạn (${tok.slice(0, 30)}): MCP không gửi được vì sẽ bị đổi thành null. Dùng số hợp lệ hoặc chuỗi.`);
-    if (/^-?\d+$/.test(tok) && !Number.isSafeInteger(n)) throw new Error(`body chứa số nguyên ${tok.slice(0, 30)} vượt phạm vi an toàn của JSON (±9007199254740991): giá trị sẽ bị đổi thầm lặng. Truyền số đó dưới dạng chuỗi ("${tok.slice(0, 30)}").`);
+  const n = str.length;
+  let i = 0;
+  while (i < n) {
+    const c = str.charCodeAt(i);
+    if (c === 34) { // "
+      i++;
+      let closed = false;
+      while (i < n) {
+        const d = str.charCodeAt(i);
+        if (d === 92) { i += 2; continue; }
+        if (d === 34) { closed = true; i++; break; }
+        i++;
+      }
+      if (!closed) throw new Error("body là chuỗi nhưng không phải JSON hợp lệ: có chuỗi ký tự không đóng dấu nháy.");
+      continue;
+    }
+    if (c === 45 || (c >= 48 && c <= 57)) {
+      let j = i + 1;
+      while (j < n) {
+        const d = str.charCodeAt(j);
+        if ((d >= 48 && d <= 57) || d === 46 || d === 101 || d === 69 || d === 43 || d === 45) j++; else break;
+      }
+      const tok = str.slice(i, j);
+      if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(tok)) checkNumberToken(tok);
+      i = j;
+      continue;
+    }
+    i++;
   }
 }
 function checkFinite(v, depth = 0) {
@@ -244,36 +293,109 @@ async function amisktReadDict(data_type, take = 200, skip = 0) {
 // ---- Xac nhan bang nguoi that qua MCP elicitation (neu client ho tro) ----
 const canElicit = () => !!server.server.getClientCapabilities()?.elicitation;
 const ELICIT_TIMEOUT_MS = 300000;
-const short = (v, n = 60) => { const t = typeof v === "string" ? v : JSON.stringify(v); return t && t.length > n ? t.slice(0, n) + "…" : t; };
-const VOUCHER_KEYS = ["voucher_type", "org_refno", "refno", "account_object_code", "total_amount", "total_amount_oc", "total_sale_amount"];
-const DICT_KEYS = ["dictionary_type", "account_object_code", "inventory_item_code", "stock_code", "unit_name", "bank_account_number", "project_work_code"];
-function humanSummary({ code, m, tpl, path_params, query, body }, notes, validation) {
-  const lines = [`Sản phẩm: ${PRODUCTS[code]?.name || code} (${code})`, `Lệnh: ${m} ${tpl}`];
-  if (path_params && Object.keys(path_params).length) lines.push(`Tham số đường dẫn: ${short(path_params, 120)}`);
-  if (query && Object.keys(query).length) lines.push(`Query: ${short(query, 120)}`);
-  if (Array.isArray(body)) {
-    lines.push(`Body: mảng ${body.length} phần tử`);
-  } else if (body && typeof body === "object") {
-    const scalars = Object.entries(body).filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v)).slice(0, 6);
-    if (scalars.length) lines.push("Trường chính: " + scalars.map(([k, v]) => `${k}=${short(v, 40)}`).join("; "));
-    for (const [k, v] of Object.entries(body)) {
-      if (!Array.isArray(v)) continue;
-      lines.push(`Số bản ghi "${k}": ${v.length}`);
-      const keys = k === "voucher" ? VOUCHER_KEYS : k === "dictionary" ? DICT_KEYS : [];
-      v.slice(0, 5).forEach((it, i) => {
-        if (!it || typeof it !== "object") return;
-        const f = keys.filter((kk) => it[kk] !== undefined).map((kk) => `${kk}=${short(it[kk], 40)}`);
-        if (f.length) lines.push(`  #${i + 1}: ${f.join("; ")}`);
-      });
-      if (v.length > 5) lines.push(`  ... và ${v.length - 5} bản ghi nữa`);
+const DECLINE_LOCK_MS = 600000; // sau khi nguoi dung tu choi: chan hoi lai cung noi dung 10 phut
+const declinedSpecs = new Map(); // specHash -> het han
+// Lam sach chuoi dua vao ban tom tat: bo ky tu dieu khien (ke ca xuong dong), bidi, zero-width; cat <= n ky tu.
+const INVISIBLE = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/g;
+const clean = (v, n = 100) => {
+  let t = typeof v === "string" ? v : v === undefined ? "undefined" : JSON.stringify(v);
+  t = String(t ?? "").replace(INVISIBLE, " ").replace(/ {2,}/g, " ").trim();
+  return t.length > n ? t.slice(0, n) + "…" : t;
+};
+const short = clean;
+const isScalar = (v) => v === null || ["string", "number", "boolean"].includes(typeof v);
+const PRIORITY = ["voucher_type", "dictionary_type", "org_refno", "refno", "account_object_code", "account_object_name", "inventory_item_code", "stock_code", "unit_name", "bank_account_number", "project_work_code",
+  "buyerlegalname", "buyername", "buyertaxcode", "buyeremail", "taxcode", "customername", "invoiceno", "refid", "totalamount", "totalamountwithvat", "totalamountoc", "total_amount", "total_amount_oc", "total_sale_amount", "amount"];
+const MONEY_GENERIC = ["totalamount", "totalamountwithvat", "totalamountoc", "totalsaleamount", "totalvatamount", "total_amount", "total_amount_oc", "total_sale_amount", "total_vat_amount"];
+const MAX_RECORDS = 200;
+const MAX_SUMMARY = 3000;
+const SPLIT_MSG = "Nội dung ghi quá lớn để hiển thị đầy đủ cho người duyệt (quá 200 bản ghi hoặc bản tóm tắt vượt 3000 ký tự). MCP từ chối hỏi và KHÔNG ghi. Hãy chia nhỏ thành nhiều lô (mỗi lô ít bản ghi, trường ngắn) rồi gọi lại từng lô.";
+const num = (x) => { const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x; return typeof n === "number" && Number.isFinite(n) ? n : 0; };
+const fmtNum = (n) => String(Math.round(n * 1e6) / 1e6);
+function describeItem(it, idx) {
+  if (!it || typeof it !== "object") return `  #${idx + 1}: ${clean(it, 100)}`;
+  if (Array.isArray(it)) return `  #${idx + 1}: mảng ${it.length} phần tử`;
+  const ents = Object.entries(it);
+  const sc = ents.filter(([, v]) => isScalar(v));
+  const rank = (k) => { const i = PRIORITY.indexOf(k.toLowerCase()); return i < 0 ? 1e6 : i; };
+  const picked = sc.map((e, i) => [e, i]).sort((a, b) => rank(a[0][0]) - rank(b[0][0]) || a[1] - b[1]).slice(0, 6).map((x) => x[0]);
+  const nested = ents.length - sc.length;
+  const f = picked.map(([k, v]) => `${clean(k)}=${clean(v)}`);
+  if (nested > 0) f.push(`+${nested} trường lồng`);
+  return `  #${idx + 1}: ${f.join("; ") || "(rỗng)"}`;
+}
+function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes, validation) {
+  const head = ["Đồng ý ghi/thay đổi dữ liệu này trên MISA?", `Lệnh: ${clean(m, 10)} ${clean(tpl, 100)} | Sản phẩm: ${clean(PRODUCTS[code]?.name || code)} (${clean(code, 20)})`];
+  const warn = [];
+  const money = [];
+  const detail = [];
+  const arrays = [];
+  if (Array.isArray(body)) arrays.push(["(body)", body]);
+  else if (body && typeof body === "object") for (const [k, v] of Object.entries(body)) if (Array.isArray(v)) arrays.push([k, v]);
+  if (arrays.reduce((a, [, v]) => a + v.length, 0) > MAX_RECORDS) throw new Error(SPLIT_MSG);
+
+  // Tien: chung tu AMIS tinh tu cac dong chi tiet
+  const vouchers = body && !Array.isArray(body) && Array.isArray(body.voucher) ? body.voucher : null;
+  if (vouchers) {
+    let lines = 0, amount = 0, vat = 0, hasDetailMoney = false;
+    const decl = { total_amount: [0, 0], total_sale_amount: [0, 0], total_vat_amount: [0, 0] }; // [tong, so chung tu co khai bao]
+    for (const v of vouchers) {
+      if (!v || typeof v !== "object") continue;
+      if (Array.isArray(v.detail)) for (const d of v.detail) {
+        lines++;
+        if (d && typeof d === "object") {
+          if (d.amount !== undefined || d.vat_amount !== undefined) hasDetailMoney = true;
+          amount += num(d.amount); vat += num(d.vat_amount);
+        }
+      }
+      for (const k of Object.keys(decl)) if (v[k] !== undefined && v[k] !== null && v[k] !== "") { decl[k][0] += num(v[k]); decl[k][1]++; }
     }
-    const sums = ["total_amount", "total_amount_oc", "total_sale_amount", "total_vat_amount"].filter((kk) => Array.isArray(body.voucher) && body.voucher.some((x) => x && x[kk] !== undefined));
-    if (sums.length) lines.push("Tổng (cộng các chứng từ): " + sums.map((kk) => `${kk}=${body.voucher.reduce((a, x) => a + (Number(x?.[kk]) || 0), 0)}`).join("; "));
+    money.push(`Tiền (tính từ ${lines} dòng chi tiết của ${vouchers.length} chứng từ): amount=${fmtNum(amount)}; vat_amount=${fmtNum(vat)}`);
+    const declared = Object.entries(decl).filter(([, d]) => d[1] > 0).map(([k, d]) => `${k}=${fmtNum(d[0])}`);
+    money.push(declared.length ? `Tiền khai báo (cộng các chứng từ): ${declared.join("; ")}` : "Tiền khai báo (total_*): KHÔNG có");
+    if (hasDetailMoney) {
+      if (decl.total_amount[1] < vouchers.length && decl.total_sale_amount[1] < vouchers.length) warn.push("CẢNH BÁO: thiếu total_amount/total_sale_amount ở một số hoặc mọi chứng từ; không đối chiếu được tổng khai báo với tiền tính từ chi tiết.");
+      const TOLS = Math.max(1, vouchers.length);
+      if (decl.total_sale_amount[1] === vouchers.length && Math.abs(decl.total_sale_amount[0] - amount) > TOLS) warn.push(`CẢNH BÁO: total_sale_amount khai báo (${fmtNum(decl.total_sale_amount[0])}) KHÁC tổng amount tính từ chi tiết (${fmtNum(amount)}).`);
+      if (decl.total_vat_amount[1] === vouchers.length && Math.abs(decl.total_vat_amount[0] - vat) > TOLS) warn.push(`CẢNH BÁO: total_vat_amount khai báo (${fmtNum(decl.total_vat_amount[0])}) KHÁC tổng vat_amount tính từ chi tiết (${fmtNum(vat)}).`);
+      if (decl.total_vat_amount[1] < vouchers.length && vat !== 0) warn.push("CẢNH BÁO: thiếu total_vat_amount ở một số chứng từ trong khi chi tiết có tiền thuế.");
+    }
+    const sums = ["total_amount", "total_amount_oc", "total_sale_amount", "total_vat_amount"].filter((kk) => vouchers.some((x) => x && x[kk] !== undefined));
+    if (sums.length) money.push("Tổng (cộng các chứng từ): " + sums.map((kk) => `${kk}=${fmtNum(vouchers.reduce((a, x) => a + num(x?.[kk]), 0))}`).join("; "));
   }
-  if (validation && validation.errors?.length) lines.push(`CẢNH BÁO: kiểm tra tài liệu thấy ${validation.errors.length} lỗi (ví dụ: ${short(validation.errors[0], 120)}).`);
-  if (notes?.length) lines.push("Ghi chú: " + notes.map((n) => short(n, 120)).join(" | "));
-  lines.push("Đồng ý ghi/thay đổi dữ liệu này trên MISA?");
-  return mask(lines.join("\n")).slice(0, 3000);
+  // Tien chung cho cac mang khac (vi du hoa don meInvoice)
+  for (const [k, arr] of arrays) {
+    if (k === "voucher") continue;
+    const totals = {};
+    for (const it of arr) if (it && typeof it === "object" && !Array.isArray(it)) for (const [kk, vv] of Object.entries(it)) if (MONEY_GENERIC.includes(kk.toLowerCase()) && isScalar(vv) && vv !== null) totals[kk] = (totals[kk] || 0) + num(vv);
+    const e = Object.entries(totals);
+    if (e.length) money.push(`Tổng "${clean(k, 40)}" (${arr.length} bản ghi): ` + e.map(([kk, t]) => `${clean(kk, 40)}=${fmtNum(t)}`).join("; "));
+  }
+  if (validation && validation.errors?.length) warn.push(`CẢNH BÁO: kiểm tra tài liệu thấy ${validation.errors.length} lỗi (ví dụ: ${clean(validation.errors[0], 100)}).`);
+  if (validation && validation.warnings?.length) warn.push(`Lưu ý: kiểm tra tài liệu có ${validation.warnings.length} cảnh báo nhẹ (ví dụ: ${clean(validation.warnings[0], 100)}).`);
+
+  // Chi tiet
+  if (headers && Object.keys(headers).length) detail.push("Headers: " + Object.entries(headers).slice(0, 8).map(([k, v]) => `${clean(k, 40)}=${clean(v)}`).join("; "));
+  if (path_params && Object.keys(path_params).length) detail.push(`Tham số đường dẫn: ${Object.entries(path_params).slice(0, 8).map(([k, v]) => `${clean(k, 40)}=${clean(v)}`).join("; ")}`);
+  if (query && Object.keys(query).length) detail.push(`Query: ${Object.entries(query).slice(0, 8).map(([k, v]) => `${clean(k, 40)}=${clean(v)}`).join("; ")}`);
+  if (Array.isArray(body)) {
+    detail.push(`Body: mảng ${body.length} phần tử`);
+  } else if (body && typeof body === "object") {
+    const ents = Object.entries(body);
+    const scalars = ents.filter(([, v]) => isScalar(v)).slice(0, 6);
+    if (scalars.length) detail.push("Trường chính: " + scalars.map(([k, v]) => `${clean(k)}=${clean(v)}`).join("; "));
+    const nestedTop = ents.filter(([, v]) => !isScalar(v) && !Array.isArray(v)).length;
+    if (nestedTop) detail.push(`+${nestedTop} trường lồng ở cấp ngoài cùng: ${ents.filter(([, v]) => !isScalar(v) && !Array.isArray(v)).slice(0, 5).map(([k, v]) => `${clean(k, 40)}{${v && typeof v === "object" ? Object.keys(v).length : 0}}`).join(", ")}`);
+  }
+  for (const [k, arr] of arrays) {
+    detail.push(`Số bản ghi "${clean(k)}": ${arr.length}`);
+    arr.slice(0, 3).forEach((it, i) => detail.push(describeItem(it, i)));
+    if (arr.length > 3) detail.push(`  ... và ${arr.length - 3} bản ghi nữa`);
+  }
+  if (notes?.length) detail.push("Ghi chú: " + notes.slice(0, 5).map((n) => clean(n, 100)).join(" | "));
+  const out = mask([...head, ...warn, ...money, ...detail].join("\n"));
+  if (out.length > MAX_SUMMARY) throw new Error(SPLIT_MSG);
+  return out;
 }
 
 const SORTED = (o) => (o ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b))) : undefined);
@@ -323,15 +445,24 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
     if (canElicit()) {
       // Client co elicitation: NGUOI THAT phai bam dong y; confirm_token do agent cung cap bi bo qua (tranh agent tu xac nhan).
+      const specHash = specHashOf(spec);
+      const nowMs = Date.now();
+      for (const [h, exp] of declinedSpecs) if (exp <= nowMs) declinedSpecs.delete(h);
+      const lockUntil = declinedSpecs.get(specHash);
+      if (lockUntil) return { executed: false, declined: true, repeated: true, error: `Người dùng vừa từ chối nội dung này; thay đổi nội dung hoặc chờ ${Math.ceil((lockUntil - nowMs) / 60000)} phút. Lệnh KHÔNG được thực thi và không hỏi lại.` };
+      let message;
+      try { message = humanSummary({ code, m, tpl, path_params, query, headers, body }, notes, validation); } catch (e) { return { executed: false, error: e?.message || String(e) }; }
       let res;
       try {
-        res = await server.server.elicitInput({ message: humanSummary({ code, m, tpl, path_params, query, body }, notes, validation), requestedSchema: { type: "object", properties: {} } }, { timeout: ELICIT_TIMEOUT_MS });
+        res = await server.server.elicitInput({ message, requestedSchema: { type: "object", properties: {} } }, { timeout: ELICIT_TIMEOUT_MS });
       } catch (e) {
         return { executed: false, error: `Không hỏi được người dùng qua giao diện xác nhận (${e?.message || e}). Lệnh KHÔNG được thực thi.` };
       }
       const tok = issueToken(spec);
       consumeToken(spec, tok); // token dung 1 lan, tieu thu ngay du dong y hay tu choi
       if (res?.action !== "accept") {
+        if (declinedSpecs.size > MAX_TOKENS) declinedSpecs.delete(declinedSpecs.keys().next().value);
+        declinedSpecs.set(specHash, Date.now() + DECLINE_LOCK_MS);
         return { executed: false, declined: true, action: res?.action || "cancel", reason: "Người dùng KHÔNG đồng ý (từ chối/hủy) nên lệnh ghi không được gửi tới MISA. Đừng tự gọi lại; hỏi người dùng trước." };
       }
     } else {

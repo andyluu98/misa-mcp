@@ -56,7 +56,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 export function checkBaseUrl(raw) {
   let u;
   try {
-    u = new URL(raw);
+    u = new URL(String(raw).trim());
   } catch {
     throw new Error(`MISA_BASE_URL không hợp lệ: "${String(raw).slice(0, 80)}". Cần dạng https://...`);
   }
@@ -65,9 +65,17 @@ export function checkBaseUrl(raw) {
     throw new Error(`MISA_BASE_URL phải dùng https (chỉ localhost/127.0.0.1/::1 được dùng http), nhận được ${u.protocol}//${u.host}. Từ chối để không gửi token qua kết nối không mã hóa.`);
   }
   if (u.username || u.password) throw new Error("MISA_BASE_URL không được chứa tên người dùng/mật khẩu.");
-  return raw;
+  return u.href.replace(/\/+$/, "");
 }
-export const BASE = checkBaseUrl(env("MISA_BASE_URL", DEFAULT_BASE));
+function loadBase() {
+  try {
+    return checkBaseUrl(env("MISA_BASE_URL", DEFAULT_BASE));
+  } catch (e) {
+    process.stderr.write(`LỖI cấu hình: ${e.message}\n`);
+    process.exit(1);
+  }
+}
+export const BASE = loadBase();
 if (BASE !== DEFAULT_BASE) warn(`CẢNH BÁO: MISA_BASE_URL khác mặc định, mọi lệnh gọi (kể cả token) sẽ gửi tới ${new URL(BASE).host}.`);
 
 // Tung san pham: bien moi truong can co de MCP tu xac thuc.

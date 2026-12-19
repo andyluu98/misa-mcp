@@ -94,7 +94,7 @@ function checkObject(obj, fields, label, out, opts = {}) {
 const capped = (out) => out.errors.length + out.warnings.length >= MAX_MSGS;
 
 function checkVoucher(v, i, out, dupRefno) {
-  const L = `Chứng từ #${i + 1}${v?.org_refno ? ` (${v.org_refno})` : ""}`;
+  const L = `Chứng từ #${i + 1}${v?.org_refno ? ` (${String(v.org_refno).replace(/[\x00-\x1F\x7F]/g, " ").slice(0, 60)})` : ""}`;
   if (!v || typeof v !== "object") return out.errors.push(`${L}: không phải đối tượng JSON.`);
   const key = TYPE_TO_KEY.get(String(v.voucher_type));
   if (empty(v.voucher_type)) out.errors.push(`${L}: thiếu voucher_type.`);
