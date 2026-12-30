@@ -12,7 +12,7 @@
 
 misa.congty.vn {
 	request_body {
-		max_size 4MB
+		max_size 1MB
 	}
 	header -Server
 	reverse_proxy 127.0.0.1:8790 {

@@ -108,6 +108,36 @@ test("khong ghi duoc nhat ky thi khong gui lenh ghi", async () => {
     assert.equal(S.misaCalls().length, n);
   } finally { S.audit.dir = dir; }
 });
+test("nhat ky khong bi lam hong hay giau noi dung: chuoi gay nhieu, duong dan qua tham so, truong rac", async () => {
+  const l0 = S.logs().length; // doc duoc = moi dong la JSON hop le
+  await kho.call("misa_call", { product: "AMISKT", method: "POST", path: "/amiskt/v1/{x}", path_params: { x: "save" }, body: phieu(8, { refno: '"token":123456 \n{"nguoi":"nv999"}', ID: 1, Id: 2, iD: 3, id: 4, code: 5, Code: 6, CODE: 7, total_amount: 777 }) });
+  await gd.call("misa_call", { product: "AMISKT", method: "POST", path: "/token:123456", body: {} });
+  await ktt.call("misa_call_endpoint", { id: "MEINVOICE:31", query: { refid: "HD-123" } });
+  const l = S.logs().slice(l0);
+  const w = l.find((x) => x.nguoi === kho.id);
+  assert.equal(w.lenh, "POST /amiskt/v1/save");
+  assert.equal(w.noi_dung.ban_ghi[0].total_amount, 777);
+  assert.ok(w.noi_dung.ban_ghi[0].refno);
+  assert.match(w.noi_dung.ma_bam, /^[0-9a-f]{64}$/);
+  assert.ok(l.some((x) => x.tham_so?.refid === "HD-123"));
+  assert.ok(!l.some((x) => x.nguoi === "nv999"));
+});
+test("header la, tham so tren duong dan bi chan", async () => {
+  for (const extra of [{ headers: { "X-Original-URL": "/amiskt/v1/get_list_acc_obj_debt" } }, { headers: { "X-Rewrite-Url": "/x" } }, { query: { data_type: 1 } }]) {
+    assert.equal((await quiet(() => kho.call("misa_call_endpoint", { id: "AMISKT:14", body: { data_type: 3 }, ...extra }))).denied, true, JSON.stringify(extra));
+  }
+});
+test("mot nguoi xem truoc nhieu khong day ma xac nhan cua nguoi khac", async () => {
+  const a = { id: "AMISKT:39", body: phieu(8, { refno: "PX-GIU" }) };
+  const p = await kho.call("misa_call_endpoint", a);
+  for (let k = 0; k < 12; k++) await Promise.all(Array.from({ length: 25 }, (_, i) => ktt.call("misa_call_endpoint", { id: "AMISKT:39", body: phieu(8, { refno: `N${k}-${i}` }) })));
+  assert.equal((await kho.call("misa_call_endpoint", { ...a, confirm_token: p.confirm_code })).http_status, 200);
+});
+test("noi dung lon day dau gach cheo khong lam dung may chu", async () => {
+  const t = Date.now();
+  await kho.call("misa_call_endpoint", { id: "AMISKT:39", body: phieu(8, { description: "\\".repeat(200000) }) });
+  assert.ok(Date.now() - t < 2500, `${Date.now() - t} ms`);
+});
 test("ket qua va nhat ky khong lo ma MISA, ma ca nhan", async () => {
   const t = JSON.stringify([await gd.call("misa_status"), await gd.call("misa_call_endpoint", { id: "AMISKT:48", body: { branch_id: BRANCH } }), S.logs()]);
   for (const s of ["BI-MAT", kho.code, gd.code, "stub-token-value"]) assert.ok(!t.includes(s), s);

@@ -103,6 +103,30 @@ const VOUCHER_TYPE = {
   10: "ct_ban_hang", 11: "ct_ban_hang", 12: "ct_ban_hang", 13: "ct_ban_hang", 20: "ct_ban_hang",
   14: "ct_mua_hang", 16: "ct_mua_hang", 17: "ct_mua_hang", 18: "ct_mua_hang", 21: "ct_mua_hang",
 };
+// Trong mot chung tu, `reftype` va cac khoi con (in_outward, sa_invoice...) cung noi len loai chung tu:
+// chi nhan dung cac ma va khoi con ma tai lieu MISA ghi cho loai do (phieu xuat kho khong mang ma ban hang).
+const SCHEMA = JSON.parse(fs.readFileSync(new URL("./amiskt-schema.json", import.meta.url), "utf8"));
+const VOUCHER_RULE = new Map(Object.values(SCHEMA.vouchers).map((v) => {
+  const desc = (v.header || []).find((f) => f.name === "reftype")?.desc || "";
+  return [String(v.voucher_type), { ref: new Set([...desc.matchAll(/^\s*(\d{3,4})\s*:/gm)].map((m) => m[1])), sub: new Set(["detail", ...Object.keys(v.sub || {})]) }];
+}));
+// Mot so khoi con chi co trong vi du chinh thuc cua MISA ma khong co trong bang mo ta truong: lay them tu danh muc API.
+for (const p of Object.values(JSON.parse(fs.readFileSync(new URL("./catalog.json", import.meta.url), "utf8")).products)) {
+  for (const e of p.endpoints) {
+    if (!/\/(amiskt|asp)\/v1\/save$/.test(e.path)) continue;
+    for (const v of JSON.parse(e.body_example).voucher) for (const [k, x] of Object.entries(v)) if (x && typeof x === "object") VOUCHER_RULE.get(String(v.voucher_type))?.sub.add(k);
+  }
+}
+function checkVoucher(it, label) {
+  const rule = VOUCHER_RULE.get(String(it.voucher_type));
+  if (!rule) throw new PermissionError(`${label}: loại chứng từ chưa có quy tắc nên bị chặn theo mặc định.`);
+  for (const [k, v] of Object.entries(it)) {
+    if (fold(k) === "reftype") {
+      if (k !== "reftype") throw new PermissionError(`${label} có trường "${k.slice(0, 40)}" không hợp lệ (chỉ chấp nhận "reftype").`);
+      if (v !== null && !(["string", "number"].includes(typeof v) && rule.ref.has(String(v)))) throw new PermissionError(`${label}.reftype=${String(v).slice(0, 20)} không thuộc loại chứng từ voucher_type=${it.voucher_type}.`);
+    } else if (v && typeof v === "object" && !rule.sub.has(k)) throw new PermissionError(`${label} có khối dữ liệu "${k.slice(0, 40)}" không thuộc loại chứng từ này.`);
+  }
+}
 export const TYPE_TABLES = { DATA_TYPE, DICT_TYPE, VOUCHER_TYPE };
 
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -121,10 +145,10 @@ function onlyKeys(obj, allowed, label) {
   for (const k of Object.keys(obj)) if (!allowed.includes(k)) throw new PermissionError(`${label} có trường "${String(k).slice(0, 40)}" ngoài danh sách cho phép (${allowed.join(", ")}). Viết đúng chữ thường, không thêm trường lạ.`);
 }
 const TYPE_KEYS = ["voucher_type", "dictionary_type", "data_type"];
+const fold = (k) => k.normalize("NFKC").trim().toLowerCase();
 function noShadowTypeKeys(obj, allowed, label) {
   for (const k of Object.keys(obj)) {
-    const n = k.normalize("NFKC").trim().toLowerCase();
-    if (TYPE_KEYS.includes(n) && k !== allowed) throw new PermissionError(`${label} có trường loại "${String(k).slice(0, 40)}" không hợp lệ (chỉ chấp nhận "${allowed}").`);
+    if (TYPE_KEYS.includes(fold(k)) && k !== allowed) throw new PermissionError(`${label} có trường loại "${String(k).slice(0, 40)}" không hợp lệ (chỉ chấp nhận "${allowed}").`);
   }
 }
 function itemScopes(list, key, table, label, out, action) {
@@ -133,6 +157,7 @@ function itemScopes(list, key, table, label, out, action) {
     if (!isObj(it)) throw new PermissionError(`${label}[${i}] phải là đối tượng JSON.`);
     noShadowTypeKeys(it, key, `${label}[${i}]`);
     out.push([action, typeScope(table, it[key], `${label}[${i}].${key}`)]);
+    if (key === "voucher_type") checkVoucher(it, `${label}[${i}]`);
   });
 }
 
@@ -217,7 +242,11 @@ export function endpointAllowed(role, ep) {
 
 // Kiem quyen cho mot lenh goi. `matches` = MOI API trong danh muc trung (method, duong dan da dien tham so).
 // Nem PermissionError neu khong duoc phep.
-export function authorizeCall(role, { code, method, path, matches, body, read }) {
+// Header nghiep vu duoc phep dat tay. Moi header khac (vd X-Original-URL) co the lam may chu trung gian hieu sai duong dan.
+const HEADERS_OK = new Set(["taxcode", "companytaxcode", "content-type"]);
+export function authorizeCall(role, { code, method, path, matches, body, read, query, headers }) {
+  for (const h of Object.keys(headers || {})) if (!HEADERS_OK.has(h.toLowerCase())) throw new PermissionError(`Không được đặt header "${h.slice(0, 40)}" ở chế độ máy chủ.`);
+  if ((code === "AMISKT" || code === "ASP") && query && Object.keys(query).length) throw new PermissionError("API này chỉ nhận tham số trong body, không nhận tham số trên đường dẫn.");
   if (!matches?.length) throw new PermissionError(`${method} ${path} không có trong danh mục API đã xếp quyền nên bị chặn theo mặc định.`);
   const need = [];
   for (const ep of matches) {
@@ -243,12 +272,19 @@ export function authorizeCall(role, { code, method, path, matches, body, read })
 }
 
 // An truong gia mua, gia von, thanh tien trong du lieu AMIS Ke toan / ASP (gia ban van hien).
-const PRICE = /(price|cost|amount|value)/i;
+// Tren CRM chi an gia mua, gia von vi don hang can gia ban va thanh tien.
+const PRICE = /(price|cost|amount|value|gia_?(mua|von|nhap))/i;
 const PRICE_OK = /sale_?price/i;
-export function hidePrices(v, depth = 0) {
-  if (depth > 60) return undefined;
-  if (Array.isArray(v)) return v.map((x) => hidePrices(x, depth + 1));
+const COST = /(purchas|cost|gia_?(mua|von|nhap)|import_?price)/i;
+const hiddenKey = (k, crm) => (crm ? COST.test(k) : PRICE.test(k) && !PRICE_OK.test(k));
+export function hidePrices(v, crm = false, depth = 0) {
+  if (depth > 60) return "[đã ẩn]";
+  if (Array.isArray(v)) return v.map((x) => hidePrices(x, crm, depth + 1));
+  if (typeof v === "string" && /^\s*[[{]/.test(v)) {
+    // JSON long trong chuoi: mo ra de loc; khong mo duoc ma co ten truong gia thi an ca chuoi.
+    try { return hidePrices(JSON.parse(v), crm, depth + 1); } catch { return (crm ? COST : PRICE).test(v) ? "[đã ẩn]" : v; }
+  }
   if (!isObj(v)) return v;
-  return Object.fromEntries(Object.entries(v).filter(([k]) => !PRICE.test(k) || PRICE_OK.test(k)).map(([k, x]) => [k, hidePrices(x, depth + 1)]));
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !hiddenKey(k, crm)).map(([k, x]) => [k, hidePrices(x, crm, depth + 1)]));
 }
-export const roleHidesPrices = (role, code) => role?.an_gia === true && (code === "AMISKT" || code === "ASP");
+export const roleHidesPrices = (role, code) => role?.an_gia === true && ["AMISKT", "ASP", "AMISCRM"].includes(code);

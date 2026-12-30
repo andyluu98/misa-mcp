@@ -51,14 +51,13 @@ export class Counter {
 }
 
 const CSS = "body{font-family:system-ui,'Segoe UI',sans-serif;background:#eef2f6;color:#14243d;margin:0;display:grid;place-items:center;min-height:100vh}main{background:#fff;max-width:420px;margin:16px;padding:28px 28px 24px;border-radius:12px;box-shadow:0 2px 14px #14243d22}h1{font-size:21px;line-height:1.35;margin:0 0 12px}p{line-height:1.55;margin:0 0 14px}label{display:block;font-weight:600;margin-bottom:6px}input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #7b8798;border-radius:8px}button{margin-top:14px;width:100%;padding:12px;font-size:16px;font-weight:600;color:#fff;background:#0a6470;border:0;border-radius:8px;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #f0a92e;outline-offset:2px}.loi{background:#fdecea;color:#8c1d18;padding:10px 12px;border-radius:8px}.nho{font-size:14px;color:#47556b;margin:16px 0 0}";
-function page(res, status, title, inner, formTarget) {
+function page(res, status, title, inner, head = "") {
   const nonce = crypto.randomBytes(16).toString("base64");
   res.status(status).set({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    // form-action phai gom ca noi chuyen ve, neu khong trinh duyet chan buoc quay lai Claude sau khi gui form.
-    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'${formTarget ? " " + formTarget : ""}; frame-ancestors 'none'; base-uri 'none'`,
-  }).send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style nonce="${nonce}">${CSS}</style></head><body><main><h1>${esc(title)}</h1>${inner}</main></body></html>`);
+    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  }).send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head}<title>${esc(title)}</title><style nonce="${nonce}">${CSS}</style></head><body><main><h1>${esc(title)}</h1>${inner}</main></body></html>`);
 }
 function loginPage(res, { id, client, redirectUri, error, status = 200 }) {
   const to = new URL(redirectUri);
@@ -69,7 +68,7 @@ ${error ? `<p class="loi" role="alert">${esc(error)}</p>` : ""}
 <label for="ma">Mã cá nhân do quản trị công ty cấp</label>
 <input id="ma" name="ma" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="200" required autofocus>
 <button type="submit">Đồng ý kết nối</button></form>
-<p class="nho">Chỉ nhập mã nếu chính anh/chị vừa bấm kết nối trong Claude. Nếu trang này mở ra từ một đường link người khác gửi, hãy đóng lại và báo quản trị.</p>`, to.origin);
+<p class="nho">Chỉ nhập mã nếu chính anh/chị vừa bấm kết nối trong Claude. Nếu trang này mở ra từ một đường link người khác gửi, hãy đóng lại và báo quản trị.</p>`);
 }
 
 export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
@@ -79,8 +78,8 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
   const mcpUrl = new URL("/mcp", cfg.publicUrl);
   const provider = new OAuthProvider({ store, resource: mcpUrl, extraRedirects: cfg.extraRedirects, showLogin: loginPage });
   const sessions = new Map(); // id phien MCP -> { user, transport, server, last, busy }
-  const loginFails = new Counter(10, 15 * 60e3); // nhap sai ma: 10 lan / 15 phut / IP
-  const authFails = new Counter(60, 60e3); // token sai: 60 lan / phut / IP. Chi dem loi, nguoi co token dung khong bi anh huong
+  // Nhap sai: 10 lan / 15 phut / IP. Chi chan nguoi nhap SAI; dong nghiep cung mang van phong nhap dung ma van vao duoc.
+  const loginFails = new Counter(10, 15 * 60e3);
   const perUser = new Counter(cfg.perMinute, 60e3);
 
   const app = express();
@@ -110,19 +109,20 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     const p = provider.getPending(req.body?.phien);
     if (!p) return page(res, 400, "Phiên đăng nhập đã hết hạn", "<p>Quay lại Claude và bấm kết nối lại từ đầu.</p>");
     const view = { id: req.body.phien, client: p.client, redirectUri: p.params.redirectUri };
-    if (loginFails.over(req.ip)) {
-      res.set("Retry-After", String(loginFails.wait(req.ip)));
-      return loginPage(res, { ...view, status: 429, error: "Nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút." });
-    }
     const user = store.verifyCode(req.body.ma);
     if (!user) {
-      loginFails.hit(req.ip);
+      if (loginFails.hit(req.ip)) {
+        res.set("Retry-After", String(loginFails.wait(req.ip)));
+        return loginPage(res, { ...view, status: 429, error: "Nhập sai quá nhiều lần. Vui lòng kiểm tra lại mã với quản trị công ty." });
+      }
       audit.tryWrite({ su_kien: "dang_nhap_sai", ip: req.ip });
       return loginPage(res, { ...view, status: 401, error: "Mã không đúng, đã hết hạn hoặc đã bị khóa." });
     }
     const to = provider.finishLogin(req.body.phien, user);
     audit.tryWrite({ su_kien: "dang_nhap", nguoi: user.id, ip: req.ip, ung_dung: p.client.client_name });
-    res.set("Cache-Control", "no-store").redirect(303, to);
+    // Quay lai Claude bang trang trung gian thay vi chuyen huong ngay sau form: chinh sach form-action cua trinh duyet
+    // ap ca len cac buoc chuyen huong sau do cua Claude va co the chan mat buoc cuoi.
+    page(res, 200, "Đã kết nối", `<p>Đang quay lại Claude. Nếu trang không tự chuyển, <a href="${esc(to)}">bấm vào đây</a>.</p>`, `<meta http-equiv="refresh" content="0;url=${esc(to)}">`);
   });
 
   // ---- /mcp ----
@@ -136,7 +136,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
       req.auth = await provider.verifyAccessToken(m[1]);
     } catch (e) {
       if (!e.errorCode) throw e; // loi he thong (vd tep nhan vien hong): 500, khong coi la sai token
-      if (m && authFails.hit(req.ip)) return res.status(429).set("Retry-After", String(authFails.wait(req.ip))).json({ error: "too_many_requests" });
+      // Luon la 401 (khong 429): Claude dua vao 401 de tu lam moi token, va nhieu nguoi dung chung IP cua Anthropic.
       return res.status(401).set("WWW-Authenticate", `Bearer ${m ? 'error="invalid_token", ' : ""}resource_metadata="${metaUrl}"`).json({ error: "invalid_token" });
     }
     const id = req.auth.extra.user;
@@ -160,8 +160,10 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     return transport;
   }
 
-  app.all("/mcp", auth, express.json({ limit: "4mb", inflate: false }), async (req, res) => {
+  app.all("/mcp", auth, express.json({ limit: "1mb", inflate: false }), async (req, res) => {
     if (!["GET", "POST", "DELETE"].includes(req.method)) return res.status(405).set("Allow", "GET, POST, DELETE").end();
+    // Moi yeu cau mot lenh: gop nhieu lenh (batch) se vuot gioi han so lenh moi phut.
+    if (Array.isArray(req.body)) return rpcError(res, 400, "Batch requests are not supported");
     const user = req.auth.extra.user;
     const sid = req.headers["mcp-session-id"];
     if (sid) {

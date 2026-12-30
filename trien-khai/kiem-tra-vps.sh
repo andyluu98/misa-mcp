@@ -15,7 +15,7 @@ for p in $OPEN; do case " 80 443 $SSHP" in *" $p "*) ;; *) note "Cổng $p đang
 if ss -ltnH 'sport = :8790' | awk '{print $4}' | grep -qv '^127\.0\.0\.1:'; then bad "Cổng nội bộ 8790 đang mở ra ngoài"; else ok "Cổng nội bộ chỉ nghe trong máy"; fi
 if sshd -T 2>/dev/null | grep -qi '^passwordauthentication no'; then ok "SSH chỉ cho vào bằng khóa"; else bad "SSH còn cho đăng nhập bằng mật khẩu. Thêm khóa SSH rồi chạy lại script cài đặt"; fi
 if fail2ban-client status sshd >/dev/null 2>&1; then ok "Chống dò mật khẩu SSH đang chạy"; else bad "fail2ban chưa chạy"; fi
-if grep -qs 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades; then ok "Tự cài bản vá bảo mật"; else bad "Chưa bật tự cài bản vá"; fi
+if grep -qs 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades && [ -f /etc/apt/apt.conf.d/52misa-mcp ]; then ok "Tự cài bản vá bảo mật (Ubuntu, Node.js, Caddy)"; else bad "Chưa bật tự cài bản vá"; fi
 [ -f /var/run/reboot-required ] && note "Có bản vá cần khởi động lại máy: sudo reboot"
 USED="$(df --output=pcent / | tail -1 | tr -dc 0-9)"; [ "$USED" -lt 85 ] && ok "Ổ đĩa đã dùng $USED%" || bad "Ổ đĩa sắp đầy ($USED%): hết chỗ ghi nhật ký thì lệnh ghi bị dừng"
 

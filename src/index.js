@@ -111,13 +111,13 @@ function classifyFree(code, method, np) {
 }
 
 // Kiem quyen theo duong dan that (da dien tham so) va body that. Khong co principal (may ca nhan) => bo qua.
-function checkPermission({ code, m, filled, endpoint, read, body }) {
+function checkPermission({ code, m, filled, endpoint, read, body, query, headers }) {
   const p = who();
   if (!p) return;
   const matches = [...byId.values()].filter((e) => e.product === code && String(e.method).toUpperCase() === m && segMatch(segsOf(e.path), segsOf(filled)));
   if (endpoint && !matches.includes(endpoint)) matches.push(endpoint);
   // Cung mot duong dan that co the trung nhieu mau ("/x/{id}" va "/x/modified"): phai du quyen cho MOI mau trung.
-  p.authorize({ code, method: m, path: filled, matches, body, read });
+  p.authorize({ code, method: m, path: filled, matches, body, read, query, headers });
 }
 
 // ---- Dien tham so duong dan (khong dung RegExp dong tu du lieu nguoi dung) ----
@@ -266,11 +266,14 @@ function issueToken(spec) {
   const now = Date.now();
   for (const [t, v] of issued) if (v.exp <= now) issued.delete(t);
   for (const [t, exp] of consumed) if (exp <= now) consumed.delete(t);
-  if (issued.size > MAX_TOKENS) issued.delete(issued.keys().next().value);
+  // Che do may chu: gioi han theo tung nguoi, nguoi nay xem truoc nhieu khong day ma xac nhan cua nguoi khac.
+  const mine = spec.nguoi ? [...issued].filter(([, v]) => v.nguoi === spec.nguoi) : [];
+  if (mine.length >= 100) issued.delete(mine[0][0]);
+  if (!spec.nguoi && issued.size > MAX_TOKENS) issued.delete(issued.keys().next().value);
   const nonce = crypto.randomBytes(16).toString("hex");
   const specHash = specHashOf(spec);
   const t = nonce + bindTokenSig(nonce, specHash).slice(0, 32);
-  issued.set(t, { specHash, exp: now + ttlMs() });
+  issued.set(t, { specHash, exp: now + ttlMs(), nguoi: spec.nguoi });
   return t;
 }
 // DONG BO (khong await): tieu thu token truoc moi buoc bat dong bo nao.
@@ -293,12 +296,17 @@ function consumeToken(spec, supplied) {
 const USED_MSG = "confirm_token này đã được dùng (hoặc đang được xử lý) nên MCP KHÔNG cấp mã mới và KHÔNG ghi lại. Nếu thật sự muốn ghi lần nữa, gọi lại KHÔNG kèm confirm_token để xem trước mới, rồi xin người dùng đồng ý lại.";
 
 const OUT_LIMIT = 90000;
+const CUT_MARGIN = 10000;
 const PRETTY_MAX = 8000; // ket qua nho: thut le cho de doc; ket qua lon: JSON gon de khong cham tran dau ra
 function text(obj) {
   let raw = typeof obj === "string" ? obj : JSON.stringify(obj);
   if (typeof obj !== "string" && raw !== undefined && raw.length <= PRETTY_MAX) raw = JSON.stringify(obj, null, 2);
-  let t = mask(raw);
-  if (t.length > OUT_LIMIT) t = t.slice(0, OUT_LIMIT) + `\n[ĐÃ CẮT BỚT ${t.length - OUT_LIMIT} ký tự vì kết quả quá dài. Dùng skip/take hoặc bộ lọc để lấy phần còn lại.]`;
+  // Che bi mat ton thoi gian theo do dai: ket qua qua lon thi cat truoc roi moi che, chua phan du de bi mat nam o cho cat khong lo nua chung.
+  const total = raw?.length ?? 0;
+  const cutFirst = total > OUT_LIMIT + 2 * CUT_MARGIN;
+  let t = mask(cutFirst ? raw.slice(0, OUT_LIMIT + CUT_MARGIN) : raw);
+  if (cutFirst) t = t.slice(0, Math.max(0, Math.min(OUT_LIMIT, t.length - CUT_MARGIN))) + `\n[ĐÃ CẮT BỚT ${total - OUT_LIMIT} ký tự vì kết quả quá dài. Dùng skip/take hoặc bộ lọc để lấy phần còn lại.]`;
+  else if (t.length > OUT_LIMIT) t = t.slice(0, OUT_LIMIT) + `\n[ĐÃ CẮT BỚT ${t.length - OUT_LIMIT} ký tự vì kết quả quá dài. Dùng skip/take hoặc bộ lọc để lấy phần còn lại.]`;
   return { content: [{ type: "text", text: t }] };
 }
 
@@ -449,8 +457,8 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   if (m === "POST" && (body === undefined || body === null) && !auth.isAuthPath(tpl)) body = {};
   const filledSync = fillSync(tpl, path_params);
   const guardPath = isAmisktWrite(code, tpl) ? tpl : filledSync;
-  Object.assign(audit, { san_pham: code, lenh: `${m} ${tpl}`, api: endpoint?.id, loai: read ? "xem" : "ghi" });
-  const permission = () => { if (!internal) checkPermission({ code, m, filled: filledSync, endpoint, read, body }); };
+  Object.assign(audit, { san_pham: code, lenh: `${m} ${filledSync}`, tham_so: query && Object.keys(query).length ? query : undefined, api: endpoint?.id, loai: read ? "xem" : "ghi" });
+  const permission = () => { if (!internal) checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers }); };
   if (!read && who()) audit.noi_dung = summarizeWrite(body);
   permission();
   const guarded = !read && isAmisktWrite(code, guardPath);
@@ -525,7 +533,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const res = await request(m, `${PRODUCTS[code].base}${p}${qs}`, { headers: H, body: m === "GET" ? undefined : body, retry: read });
   const data = deepUnwrap(res.data);
   audit.http = res.status;
-  const out = { product: code, method: m, path: p, http_status: res.status, response: !internal && who()?.hidesPrices(code) ? hidePrices(data) : data };
+  const out = { product: code, method: m, path: p, http_status: res.status, response: !internal && who()?.hidesPrices(code) ? hidePrices(data, code === "AMISCRM") : data };
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng.";

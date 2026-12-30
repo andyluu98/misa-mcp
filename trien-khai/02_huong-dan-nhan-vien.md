@@ -1,0 +1,53 @@
+# Hướng dẫn nhân viên kết nối Claude với dữ liệu MISA
+
+Quản trị công ty cung cấp hai thông tin:
+
+- **Địa chỉ kết nối**, ví dụ `https://misa.congty.vn/mcp`
+- **Mã cá nhân**, bắt đầu bằng `misa_nv`
+
+Mã cá nhân tương đương mật khẩu. Không gửi cho người khác, không dán vào khung chat với Claude.
+
+## 1. Kết nối trên claude.ai
+
+Dùng tài khoản cá nhân:
+
+1. Mở https://claude.ai/customize/connectors
+2. Chọn **Add**, sau đó chọn **Add custom connector**.
+3. Dán địa chỉ kết nối, chọn **Continue**, giữ nguyên cách đăng nhập được đánh dấu **Detected**, chọn **Add**.
+4. Chọn **Connect**. Trang đăng nhập của công ty mở ra: kiểm tra tên miền trên thanh địa chỉ đúng là của công ty, dán mã cá nhân, chọn **Đồng ý kết nối**.
+
+Dùng tài khoản Team hoặc Enterprise của công ty: người sở hữu tổ chức thêm địa chỉ kết nối một lần tại https://claude.ai/admin-settings/connectors. Sau đó mỗi nhân viên mở danh sách connector, chọn **Connect** và đăng nhập bằng mã của riêng mình.
+
+Tên nút có thể thay đổi theo phiên bản Claude (đối chiếu tài liệu Claude ngày 30/12/2026).
+
+## 2. Kết nối trên Claude Code
+
+```bash
+claude mcp add --transport http misa https://misa.congty.vn/mcp
+```
+
+Mở Claude Code, gõ `/mcp`, chọn `misa` và đăng nhập trên trình duyệt.
+
+## 3. Sử dụng
+
+Bắt đầu bằng câu: "Kiểm tra trạng thái kết nối MISA, tôi được làm những gì?"
+
+Một số yêu cầu thường dùng:
+
+- "Liệt kê các mặt hàng có tồn kho dưới 10 tại kho Hà Nội."
+- "Lập phiếu xuất kho theo bảng dưới đây, cho tôi xem trước khi gửi."
+- "Danh sách khách hàng còn nợ, sắp xếp từ cao đến thấp."
+
+Khi yêu cầu thay đổi dữ liệu, Claude hiển thị nội dung sẽ gửi. Đọc kỹ loại chứng từ, số lượng, số tiền rồi mới đồng ý. Mỗi thao tác được ghi nhật ký theo tên người thực hiện.
+
+## 4. Khi gặp lỗi
+
+| Thông báo | Ý nghĩa và cách xử lý |
+|---|---|
+| Vai trò không có quyền | Yêu cầu nằm ngoài phần việc được giao. Liên hệ quản trị nếu cần cấp thêm |
+| Mã không đúng, đã hết hạn hoặc đã bị khóa | Kiểm tra đã chép đủ mã; nếu vẫn lỗi, đề nghị quản trị cấp lại |
+| Nhập sai quá nhiều lần | Kiểm tra lại mã với quản trị; mã đúng vẫn đăng nhập được ngay |
+| Phiên đăng nhập đã hết hạn | Quay lại Claude và chọn **Connect** từ đầu |
+| MCP đang ở chế độ chỉ đọc | Công ty chưa bật quyền ghi dữ liệu |
+
+Nếu trang đăng nhập mở ra từ đường dẫn do người khác gửi, không nhập mã và báo ngay cho quản trị. Khi nghi ngờ mã bị lộ, đề nghị quản trị cấp lại mã mới.

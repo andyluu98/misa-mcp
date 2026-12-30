@@ -109,6 +109,24 @@ Mở Settings, Developer, Edit Config và thêm:
 claude mcp add misa --scope user -e MISA_ENV_FILE=/duong-dan/misa-mcp/.env -- node /duong-dan/misa-mcp/src/index.js
 ```
 
+### Dùng cho cả công ty: máy chủ và phân quyền
+
+Khi nhiều nhân viên cùng sử dụng, cài MCP trên VPS của doanh nghiệp thay vì từng máy. API của MISA không phân quyền theo người dùng (MISA xác nhận ngày 29/12/2026), vì vậy MCP đảm nhiệm phần này:
+
+- Mã kết nối MISA chỉ nằm trên máy chủ; mỗi nhân viên có mã cá nhân riêng, khóa được ngay khi nghỉ việc.
+- Năm vai trò mẫu: giám đốc, kế toán trưởng, kế toán viên, thủ kho, kinh doanh; doanh nghiệp tự sửa hoặc thêm vai trò.
+- Nhật ký ghi rõ người thực hiện, thời điểm, lệnh được phép hay bị chặn.
+- Script cài đặt kèm HTTPS, tường lửa, chống dò mật khẩu và lệnh tự kiểm tra an toàn.
+
+```bash
+sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
+sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien
+```
+
+Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
+
+Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
+
 ### Nhiều doanh nghiệp
 
 Mỗi doanh nghiệp dùng một tệp `.env` riêng và một mục khai báo riêng, ví dụ `misa-congty-a`, `misa-congty-b`. Một ứng dụng tích hợp có thể dùng cho nhiều mã số thuế; mỗi doanh nghiệp cấp mã kết nối riêng.

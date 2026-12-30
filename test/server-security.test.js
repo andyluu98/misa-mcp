@@ -24,9 +24,11 @@ async function login(code, ip) {
   const client = await (await reg()).json(), k = pkce();
   const { phien } = await openLogin(client, k);
   const r = await form("/dang-nhap", { phien, ma: code }, ip);
-  const loc = r.headers.get("location") && new URL(r.headers.get("location"));
+  const html = await r.text();
+  const to = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(html)?.[1].replace(/&amp;/g, "&");
+  const loc = to && new URL(to);
   const exchange = (o = {}) => form("/token", { grant_type: "authorization_code", client_id: client.client_id, code: loc.searchParams.get("code"), code_verifier: k.verifier, redirect_uri: CB, ...o });
-  return { client, k, r, loc, exchange, phien };
+  return { client, k, r, html, loc, exchange, phien };
 }
 const refresh = (c, t) => form("/token", { grant_type: "refresh_token", client_id: c.client_id, refresh_token: t });
 
@@ -43,7 +45,8 @@ test("khong token: 401 kem dia chi dang nhap; metadata dung chuan", async () => 
 test("dang nhap tron luong: token dung duoc, ma uy quyen dung 1 lan, sai PKCE bi tu choi", async () => {
   const u = S.add("thu-kho");
   const L = await login(u.code);
-  assert.equal(L.r.status, 303);
+  assert.equal(L.r.status, 200);
+  assert.equal(L.r.headers.get("location"), null); // khong chuyen huong thang tu form (form-action)
   assert.equal(L.loc.origin + L.loc.pathname, CB);
   assert.equal(L.loc.searchParams.get("state"), "s&1");
   assert.equal((await L.exchange({ code_verifier: pkce().verifier })).status, 400);
@@ -119,21 +122,20 @@ test("trang dang nhap: khong chen duoc ma doc, co tieu de an toan, khong nhung k
   assert.equal(r.headers.get("cache-control"), "no-store");
   assert.equal(r.headers.get("x-powered-by"), null);
 });
-test("nhap sai 10 lan: khoa IP do 15 phut, IP khac van vao duoc", async () => {
+test("nhap sai qua 10 lan: chan nguoi nhap sai, dong nghiep cung mang nhap dung van vao duoc", async () => {
   const u = S.add("thu-kho");
   const wrong = u.code.slice(0, -4) + "AAAA";
   const ip = "10.9.9.9";
   for (let i = 0; i < 10; i++) assert.equal((await login(wrong, ip)).r.status, 401);
-  const l = await login(u.code, ip);
-  assert.equal(l.r.status, 429);
-  assert.equal((await login(u.code, "10.9.9.10")).r.status, 303);
+  assert.equal((await login(wrong, ip)).r.status, 429);
+  assert.equal((await login(u.code, ip)).r.status, 200);
+  assert.ok((await login(u.code, ip)).loc);
 });
-test("token sai don dap bi chan 429 nhung nguoi co token dung tren cung IP van chay", async () => {
+test("token sai luon la 401 kem dia chi dang nhap (Claude dua vao do de lam moi token), nguoi dung dung van chay", async () => {
   const u = S.add("thu-kho");
   const st = [];
   for (let i = 0; i < 70; i++) st.push((await mcp("sai-" + i, { "X-Forwarded-For": "10.7.7.7" })).status);
-  assert.equal(st[0], 401);
-  assert.equal(st.at(-1), 429);
+  assert.ok(st.every((x) => x === 401));
   assert.equal((await mcp(u.code, { "X-Forwarded-For": "10.7.7.7" })).status, 200);
 });
 test("sai ten mien (DNS rebinding), sai Origin, sai phuong thuc, body qua lon", async () => {
@@ -169,9 +171,25 @@ test("tren dia chi co ban bam: khong tep nao chua ma ca nhan hay token", async (
 test("dang ky rac khong lam phinh kho va khong day nguoi dang dung ra", async () => {
   const u = S.add("thu-kho"), L = await login(u.code), t = await (await L.exchange()).json();
   for (let i = 0; i < 600; i++) S.provider.register({ client_id: `rac-${i}`, client_id_issued_at: 9e9, redirect_uris: [CB] });
-  assert.ok(Object.keys(S.provider.db.clients).length <= 500);
+  assert.ok(Object.values(S.provider.db.clients).filter((c) => !c.da_dung).length <= 500);
   assert.equal((await mcp(t.access_token)).status, 200);
   assert.equal((await refresh(L.client, t.refresh_token)).status, 200);
+});
+test("dang nhap don dap: nguoi da tung dang nhap khong bi day ung dung ra; token moi nguoi co gioi han", async () => {
+  const u = S.add("thu-kho"), L = await login(u.code), t = await (await L.exchange()).json();
+  for (let i = 0; i < 6; i++) await refresh(L.client, t.refresh_token);
+  assert.equal((await refresh(L.client, t.refresh_token)).status, 400); // dung lai trong 60 giay cung chi toi da vai lan
+  for (let i = 0; i < 60; i++) S.provider.issue(L.client.client_id, u.id, S.store.get(u.id).phien_ban, "f");
+  assert.ok(Object.values(S.provider.db.tokens).filter((x) => x.user === u.id).length <= 40);
+  S.provider.db.tokens = {}; // ca ky nghi khong ai dung
+  for (let i = 0; i < 600; i++) S.provider.register({ client_id: `rac2-${i}`, client_id_issued_at: 9e9, redirect_uris: [CB] });
+  assert.ok((await openLogin(L.client, pkce())).phien);
+});
+test("gop nhieu lenh trong mot yeu cau (batch) bi tu choi", async () => {
+  const u = S.add("thu-kho");
+  const sid = (await mcp(u.code)).headers["mcp-session-id"];
+  const one = { jsonrpc: "2.0", id: 5, method: "tools/list" };
+  assert.equal((await mcp(u.code, { "mcp-session-id": sid }, JSON.stringify([one, { ...one, id: 6 }]))).status, 400);
 });
 test("moi nguoi toi da 10 phien", async () => {
   const u = S.add("thu-kho");

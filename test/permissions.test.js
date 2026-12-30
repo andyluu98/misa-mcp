@@ -39,6 +39,15 @@ test("bang loai khop voi ten nhom trong danh muc MISA", () => {
 });
 
 const call = (role, id, over = {}) => { const e = by(id); return authorizeCall(R[role], { code: e.product, method: e.method, path: e.path, matches: [e], body: e.body_example ? JSON.parse(e.body_example) : undefined, read: e.read === true, ...over }); };
+test("ke toan truong gui duoc moi chung tu mau cua MISA (khong chan nham reftype, khoi con)", () => {
+  let n = 0;
+  for (const e of EPS.filter((x) => /\/save$/.test(x.path))) { authorizeCall(R["ke-toan-truong"], { code: e.product, method: e.method, path: e.path, matches: [e], body: { voucher: JSON.parse(e.body_example).voucher }, read: false }); n++; }
+  assert.equal(n, 38);
+});
+test("phieu xuat kho mang ma ban hang, hoac kem hoa don: bi chan", () => {
+  for (const x of [{ reftype: 3530 }, { reftype: "3530" }, { RefType: 2022 }, { reftype: [2022] }, { sa_invoice: {} }, { Detail: [] }]) denied(() => call("thu-kho", "AMISKT:40", { body: { voucher: [{ voucher_type: 8, ...x }] } }));
+  call("thu-kho", "AMISKT:40", { body: { voucher: [{ voucher_type: 8, reftype: 2022, detail: [{}] }] } });
+});
 const V = (t) => ({ voucher: [{ voucher_type: t }] });
 test("thu kho: xem kho, ton; ghi chung tu kho; khong cong no, khong thu chi", () => {
   authorizeCall(R["thu-kho"], { code: "AMISKT", method: "POST", path: "/amiskt/v1/get_list_inventory_balance", matches: [by("AMISKT:44")], body: {}, read: true });
@@ -93,6 +102,8 @@ test("tep vai tro: chan go sai, chan '*' cho quyen ghi", () => {
 });
 test("an gia mua, gia von nhung giu gia ban va so luong", () => {
   const v = hidePrices({ Data: [{ inventory_item_code: "H1", quantity: 5, unit_price: 9, sale_price1: 12, amount_balance: 45, nested: { main_unit_cost: 1, name: "x" } }] });
+  assert.deepEqual(hidePrices({ a: '[{"unit_price":1,"n":2}]', b: '{hong "unit_price":5' }), { a: [{ n: 2 }], b: "[đã ẩn]" });
+  assert.deepEqual(hidePrices({ purchased_price: 1, unit_cost: 2, price: 3, total: 4, buyer_name: "A" }, true), { price: 3, total: 4, buyer_name: "A" });
   assert.deepEqual(v, { Data: [{ inventory_item_code: "H1", quantity: 5, sale_price1: 12, nested: { name: "x" } }] });
 });
 test("moi loai trong bang deu tro toi nghiep vu co that", () => { for (const t of Object.values(TYPE_TABLES)) for (const s of Object.values(t)) assert.ok(SCOPES[s]); });

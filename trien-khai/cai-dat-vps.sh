@@ -23,7 +23,9 @@ die() { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
 [ "$SRC" != "$APP" ] || die "Đặt mã nguồn ở thư mục khác $APP rồi chạy lại."
 
 # Không đụng vào máy đang có trang web khác.
-if [ -s /etc/caddy/Caddyfile ] && ! grep -q "misa-mcp" /etc/caddy/Caddyfile && ! grep -q "^:80 {" /etc/caddy/Caddyfile; then
+# Dòng đầu tệp Caddyfile do script này tạo. Tệp khác dòng này là của người dùng: không bao giờ ghi đè.
+MARK="# Tep nay do cai-dat-vps.sh cua misa-mcp tao, chay lai script se ghi de."
+if [ -s /etc/caddy/Caddyfile ] && [ "$(head -1 /etc/caddy/Caddyfile)" != "$MARK" ] && ! grep -q "^:80 {" /etc/caddy/Caddyfile; then
   die "Máy này đã có trang web khác chạy bằng Caddy. Hãy dùng VPS riêng, hoặc tự thêm phần cấu hình trong trien-khai/Caddyfile.mau."
 fi
 for p in 80 443; do
@@ -36,7 +38,7 @@ apt-get update -q
 apt-get install -yq ca-certificates curl gnupg ufw fail2ban python3-systemd unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
 
 say "2/7 Cài Node.js 22 và Caddy từ kho chính thức"
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+if [ ! -x /usr/bin/node ] || [ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg
   echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
   apt-get update -q && apt-get install -yq nodejs
@@ -74,7 +76,7 @@ cat > /usr/local/bin/misa-quan-ly <<SH
 #!/bin/sh
 # Lệnh quản lý chạy bằng tài khoản của dịch vụ, để tệp dữ liệu luôn đúng chủ.
 [ "\$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo: sudo misa-quan-ly ..." >&2; exit 1; }
-cd / && exec runuser -u $USR -- env MISA_ENV_FILE=$ETC/misa.env node $APP/src/admin.js "\$@"
+cd / && exec runuser -u $USR -- env MISA_ENV_FILE=$ETC/misa.env /usr/bin/node $APP/src/admin.js "\$@"
 SH
 chmod 0755 /usr/local/bin/misa-quan-ly
 install -m 0755 "$SRC/trien-khai/kiem-tra-vps.sh" /usr/local/bin/misa-kiem-tra-vps
@@ -127,13 +129,20 @@ WantedBy=multi-user.target
 UNIT
 
 say "5/7 Cấu hình HTTPS tự động (Caddy)"
-[ -f /etc/caddy/Caddyfile ] && ! grep -q "misa-mcp" /etc/caddy/Caddyfile && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.goc-$(date +%y%m%d-%H%M%S)"
-sed "s/misa\.congty\.vn/$DOMAIN/; s/127\.0\.0\.1:8790/127.0.0.1:$PORT/" "$SRC/trien-khai/Caddyfile.mau" > /etc/caddy/Caddyfile
+[ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.cu-$(date +%y%m%d-%H%M%S)"
+{ echo "$MARK"; sed "s/misa\.congty\.vn/$DOMAIN/; s/127\.0\.0\.1:8790/127.0.0.1:$PORT/" "$SRC/trien-khai/Caddyfile.mau"; } > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Tệp Caddyfile không hợp lệ."
 
 say "6/7 Bảo vệ máy: tường lửa, chống dò mật khẩu, tự vá lỗi"
-SSH_PORTS="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -u)"
-for p in ${SSH_PORTS:-22}; do ufw limit "$p/tcp" >/dev/null; done
+# Gom mọi cổng SSH đang dùng: trong cấu hình, trong ssh.socket (Ubuntu 24.04) và của chính kết nối hiện tại.
+SSH_PORTS="$( {
+  sshd -T 2>/dev/null | awk '$1=="port"{print $2}'
+  systemctl show ssh.socket -p Listen 2>/dev/null | grep -oE ':[0-9]+ ' | tr -d ': '
+  ss -tnHp state established 2>/dev/null | awk '/"sshd/{print $3}' | sed 's/.*://'
+  echo 22
+} | grep -E '^[0-9]+$' | sort -un || true)"
+[ -n "$SSH_PORTS" ] || die "Không xác định được cổng SSH, dừng lại để không tự khóa mình ở ngoài."
+for p in $SSH_PORTS; do ufw limit "$p/tcp" >/dev/null; done
 ufw allow 80/tcp >/dev/null && ufw allow 443 >/dev/null
 ufw default deny incoming >/dev/null && ufw default allow outgoing >/dev/null
 ufw --force enable >/dev/null
@@ -141,22 +150,36 @@ cat > /etc/fail2ban/jail.d/misa-mcp.conf <<JAIL
 [sshd]
 enabled = true
 backend = systemd
-port = $(echo ${SSH_PORTS:-22} | tr ' ' ',')
+port = $(echo $SSH_PORTS | tr ' ' ',')
 maxretry = 5
 findtime = 10m
 bantime = 1h
 JAIL
 systemctl enable --now fail2ban >/dev/null 2>&1; systemctl restart fail2ban
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+# Mặc định Ubuntu chỉ tự vá kho của mình; thêm kho Node.js và Caddy vì đây là hai phần tiếp xúc với Internet.
+cat > /etc/apt/apt.conf.d/52misa-mcp <<'APT'
+Unattended-Upgrade::Origins-Pattern {
+  "site=deb.nodesource.com";
+  "site=dl.cloudsmith.io";
+};
+APT
 
-# Chỉ tắt đăng nhập SSH bằng mật khẩu khi chắc chắn đã có người vào được bằng khóa; nếu không sẽ tự khóa mình ở ngoài.
+# Chỉ tắt đăng nhập SSH bằng mật khẩu khi nhật ký cho thấy chính tài khoản này ĐÃ vào được bằng khóa trong 30 ngày qua.
+# Có tệp authorized_keys chưa đủ: khóa trong đó có thể là khóa cũ, và quản trị viên sẽ bị nhốt ở ngoài.
 LOGIN_USER="${SUDO_USER:-root}"
 LOGIN_HOME="$(getent passwd "$LOGIN_USER" | cut -d: -f6)"
+KEY_OK=0
 if [ -s "$LOGIN_HOME/.ssh/authorized_keys" ]; then
+  { journalctl -t sshd -t sshd-session --since "-30 days" --no-pager 2>/dev/null || true; cat /var/log/auth.log 2>/dev/null || true; } > /run/misa-mcp-ssh.log
+  grep -qE "Accepted publickey for $LOGIN_USER " /run/misa-mcp-ssh.log && KEY_OK=1
+  rm -f /run/misa-mcp-ssh.log
+fi
+if [ "$KEY_OK" = 1 ]; then
   printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-misa-mcp.conf
   if sshd -t; then systemctl try-reload-or-restart ssh || true; else rm -f /etc/ssh/sshd_config.d/00-misa-mcp.conf; echo "LƯU Ý: không tắt được đăng nhập SSH bằng mật khẩu, giữ nguyên như cũ."; fi
 else
-  echo "LƯU Ý: tài khoản $LOGIN_USER chưa có khóa SSH nên script CHƯA tắt đăng nhập bằng mật khẩu. Xem mục 'Khóa SSH' trong hướng dẫn, sau đó chạy lại script này."
+  echo "LƯU Ý: chưa thấy tài khoản $LOGIN_USER đăng nhập bằng khóa SSH lần nào nên script CHƯA tắt đăng nhập bằng mật khẩu. Xem mục 'Khóa SSH' trong hướng dẫn, đăng nhập lại bằng khóa rồi chạy lại script này."
 fi
 
 say "7/7 Khởi động dịch vụ"

@@ -47,7 +47,7 @@ function cachedReader(parse) {
 
 const ID_RE = /^[a-z0-9]{2,20}$/;
 export const CODE_RE = /^misa_([a-z0-9]{2,20})_([A-Za-z0-9_-]{43})$/;
-const EMPTY = () => ({ ngat_toan_bo: false, nhan_vien: [] });
+const EMPTY = () => ({ ngat_toan_bo: false, vai_tro_rieng: false, nhan_vien: [] });
 function parseUsers(file, exists) {
   if (!exists) return EMPTY();
   const v = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -71,7 +71,17 @@ export class UserStore {
     this.readRoles = cachedReader((f) => readRolesFile(f));
   }
   data() { return this.readUsers(this.file); }
-  roles() { return this.readRoles(this.rolesFile); }
+  // Cong ty da dung vai tro rieng ma tep bien mat: chan tat ca, khong am tham quay ve vai tro mau (co the rong hon).
+  roles() {
+    if (fs.existsSync(this.rolesFile)) this.customSeen = true;
+    else if (this.customSeen || this.data().vai_tro_rieng) throw new Error(`Không thấy tệp vai trò riêng của công ty (${this.rolesFile}). Khôi phục tệp từ bản sao lưu, hoặc chạy lệnh dung-vai-tro-mau.`);
+    return this.readRoles(this.rolesFile);
+  }
+  useDefaultRoles() {
+    if (fs.existsSync(this.rolesFile)) throw new Error(`Tệp ${this.rolesFile} vẫn còn. Chuyển tệp đi nơi khác trước.`);
+    this.update((d) => { d.vai_tro_rieng = false; });
+    this.customSeen = false;
+  }
   get(id) { return this.data().nhan_vien.find((u) => u.id === id) || null; }
 
   // Ly do khong duoc dung he thong, hoac null neu dang hoat dong.
@@ -101,12 +111,17 @@ export class UserStore {
     for (let i = 0; ; i++) {
       try { fd = fs.openSync(lock, "wx", 0o600); break; } catch (e) {
         if (!["EEXIST", "EPERM", "EACCES"].includes(e.code)) throw e;
-        if (i > 100) throw new Error(`Có lệnh quản lý khác đang chạy. Nếu chắc chắn không có, xóa tệp ${lock} rồi thử lại.`);
+        // Khoa bi bo lai (lenh truoc bi tat ngang): moi lan ghi chi mat vai phan nghin giay, nen qua 5 giay la khoa chet.
+        let old = 0;
+        try { old = Date.now() - fs.statSync(lock).mtimeMs; } catch { /* vua duoc go */ }
+        if (old > 5000) { try { fs.renameSync(lock, `${lock}.${crypto.randomBytes(4).toString("hex")}.cu`); } catch { /* lenh khac da go */ } continue; }
+        if (i > 200) throw new Error(`Không khóa được kho nhân viên (${lock}). Thử lại sau vài giây.`);
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
       }
     }
     try {
       const d = structuredClone(parseUsers(this.file, fs.existsSync(this.file)));
+      d.vai_tro_rieng = !!d.vai_tro_rieng || fs.existsSync(this.rolesFile);
       const out = fn(d);
       writePrivate(this.file, JSON.stringify(d, null, 2) + "\n");
       return out;

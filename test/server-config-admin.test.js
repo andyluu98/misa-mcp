@@ -75,6 +75,25 @@ test("sua vai tro: xuat mau, tep sai thi kiem-tra bao chua dat, tep dung thi dun
   fs.writeFileSync(f, JSON.stringify(v));
   assert.equal(cli("doi-vai-tro", "nv001", "truong-phong-kho").status, 0);
   assert.equal(cli("kiem-tra").status, 0, cli("kiem-tra").stdout);
+  // Tep vai tro rieng bien mat: chan tat ca, khong tu quay ve vai tro mau
+  fs.renameSync(f, f + ".giu");
+  assert.match(cli("kiem-tra").stdout, /CHƯA ĐẠT .*Không thấy tệp vai trò riêng/);
+  assert.equal(cli("dung-vai-tro-mau").status, 0);
+  assert.equal(cli("vai-tro").status, 0);
+});
+test("khoa ghi bi bo lai khong chan lenh khoa khan cap", () => {
+  const k = path.join(dir, ".khoa-ghi");
+  fs.writeFileSync(k, "");
+  fs.utimesSync(k, new Date(Date.now() - 60e3), new Date(Date.now() - 60e3));
+  assert.equal(cli("khoa", "nv001").status, 0);
+  assert.equal(cli("mo-khoa", "nv001").status, 0);
+});
+test("dong nhat ky hong van hien ra, khong lam sap lenh xem", () => {
+  const f = fs.readdirSync(path.join(dir, "nhat-ky")).map((x) => path.join(dir, "nhat-ky", x)).at(-1);
+  fs.appendFileSync(f, '{hong\n{"luc":"x"}\n');
+  const r = cli("nhat-ky", "--nguoi", "nv001", "--ngay", path.basename(f, ".jsonl"));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.match(/DÒNG HỎNG/g).length, 2);
 });
 test("hai lenh quan ly chay cung luc khong mat ban ghi", async () => {
   const n = 6;

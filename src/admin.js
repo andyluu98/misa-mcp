@@ -21,6 +21,7 @@ const HELP = `Quản lý nhân viên dùng MISA MCP
   ngat-tat-ca | mo-tat-ca                              Ngắt khẩn cấp hoặc mở lại cho toàn công ty
   vai-tro                                              Xem các vai trò và quyền
   xuat-vai-tro                                         Tạo tệp vai-tro.json để sửa quyền theo công ty
+  dung-vai-tro-mau                                     Bỏ vai trò riêng, quay về vai trò mẫu
   nhat-ky [--ngay 2027-01-15] [--nguoi nv001] [--bi-chan] [--so 50]   Xem nhật ký
   kiem-tra                                             Tự kiểm tra cấu hình an toàn
 `;
@@ -101,27 +102,29 @@ export function run(argv, store = new UserStore(dataDir())) {
     case "vai-tro":
       for (const [id, r] of Object.entries(store.roles())) {
         const show = (l) => (l?.includes("*") ? "tất cả" : l?.length ? l.map((s) => SCOPES[s]).join("; ") : "không");
-        out(`${id} (${r.ten})\n  Xem: ${show(r.xem)}\n  Ghi: ${show(r.ghi)}\n  Xóa: ${show(r.xoa)}${r.an_gia ? "\n  Ẩn giá mua, giá vốn" : ""}\n`);
+        out(`${id} (${r.ten})\n  Xem: ${show(r.xem)}\n  Ghi: ${show(r.ghi)}\n  Xóa: ${show(r.xoa)}${r.an_gia ? "\n  Ẩn giá mua, giá vốn theo tên trường MISA trả về (cần đối chiếu với dữ liệu thật)" : ""}\n`);
       }
       break;
     case "xuat-vai-tro":
       if (fs.existsSync(store.rolesFile)) throw new Error(`Đã có tệp ${store.rolesFile}, không ghi đè. Sửa trực tiếp tệp này.`);
       writePrivate(store.rolesFile, JSON.stringify(DEFAULT_ROLES, null, 2) + "\n");
+      store.update(() => {}); // danh dau cong ty dung vai tro rieng
       log("xuat_vai_tro");
       out(`Đã tạo ${store.rolesFile}. Sửa xong chạy "vai-tro" để kiểm tra; tệp sai thì hệ thống chặn mọi người cho tới khi sửa đúng.\nMã nghiệp vụ dùng được:\n${Object.entries(SCOPES).map(([k, v]) => `  ${k}: ${v}`).join("\n")}`);
       break;
+    case "dung-vai-tro-mau": store.useDefaultRoles(); log("dung_vai_tro_mau"); out("Đã quay về vai trò mẫu."); break;
     case "nhat-ky": {
       if (o.ngay && !/^\d{4}-\d{2}-\d{2}$/.test(o.ngay)) throw new Error("--ngay phải theo dạng 2027-01-15.");
       const f = o.ngay ? path.join(audit.dir, `${o.ngay}.jsonl`) : audit.fileFor();
       if (!fs.existsSync(f)) return out("Không có nhật ký cho ngày này.");
-      let rows = fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { su_kien: "dong_hong" }; } });
-      if (o.nguoi) rows = rows.filter((r) => r.nguoi === o.nguoi);
-      if (o["bi-chan"]) rows = rows.filter((r) => String(r.ket_qua).startsWith("bi_chan"));
+      let rows = fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => { try { const r = JSON.parse(l); if (r && typeof r === "object" && Number.isFinite(Date.parse(r.luc))) return r; } catch { /* dong hong */ } return { su_kien: "DÒNG HỎNG, KIỂM TRA TỆP NHẬT KÝ", hong: true }; });
+      if (o.nguoi) rows = rows.filter((r) => r.hong || r.nguoi === o.nguoi);
+      if (o["bi-chan"]) rows = rows.filter((r) => r.hong || String(r.ket_qua).startsWith("bi_chan"));
       const n = Number(o.so || 50);
       const names = new Map(store.data().nhan_vien.map((u) => [u.id, u.ten]));
       // Bo ky tu dieu khien: noi dung nhat ky co phan do nguoi goi gui len, khong cho dieu khien man hinh cua quan tri.
       const clean = (s) => String(s ?? "").replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F]/g, " ");
-      for (const r of rows.slice(-n)) out(clean([new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${names.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu || "", r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua || "", r.ly_do || "", r.noi_dung ? JSON.stringify(r.noi_dung) : ""].filter(Boolean).join(" | ")));
+      for (const r of rows.slice(-n)) out(clean([r.hong ? "--:--:--" : new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${names.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu || "", r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua || "", r.ly_do || "", r.tham_so ? JSON.stringify(r.tham_so) : "", r.noi_dung ? JSON.stringify(r.noi_dung) : ""].filter(Boolean).join(" | ")));
       out(`\n${Math.min(n, rows.length)}/${rows.length} dòng.`);
       break;
     }

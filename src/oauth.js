@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { InvalidGrantError, InvalidTokenError, InvalidClientMetadataError, InvalidTargetError, TemporarilyUnavailableError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { InvalidGrantError, InvalidTokenError, InvalidClientMetadataError, InvalidTargetError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { sha256, writePrivate, CODE_RE } from "./users.js";
 
 const ACCESS_MS = 60 * 60 * 1000;
@@ -12,8 +12,11 @@ const REFRESH_MS = 30 * 24 * 3600 * 1000;
 const CODE_MS = 2 * 60 * 1000;
 const LOGIN_MS = 10 * 60 * 1000;
 const REUSE_GRACE_MS = 60 * 1000; // Claude gui lai yeu cau lam moi khi mat mang: chap nhan trong 60 giay
-const MAX_CLIENTS = 500;
-const MAX_PENDING = 2000;
+const MAX_CLIENTS = 500; // ung dung dang ky ma CHUA ai dang nhap; ung dung da co nguoi dang nhap khong tinh va khong bi day ra
+const MAX_PENDING = 20000;
+const MAX_PENDING_CLIENT = 500;
+const MAX_REUSE = 5;
+const MAX_TOKENS_USER = 40;
 const random = () => crypto.randomBytes(32).toString("base64url");
 
 const CLAUDE_REDIRECTS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
@@ -61,14 +64,8 @@ export class OAuthProvider {
       throw new InvalidClientMetadataError("redirect_uri is not allowed by this server");
     }
     this.prune();
-    const ids = Object.keys(this.db.clients);
-    if (ids.length >= MAX_CLIENTS) {
-      // Day: bo ung dung cu nhat chua co ai dang nhap (dang ky rac); khong bao gio day nguoi dang dung ra.
-      const used = new Set([...Object.values(this.db.tokens).map((t) => t.client), ...[...this.pending.values()].map((p) => p.client.client_id), ...[...this.codes.values()].map((p) => p.client)]);
-      const drop = ids.filter((id) => !used.has(id)).sort((a, b) => this.db.clients[a].client_id_issued_at - this.db.clients[b].client_id_issued_at)[0];
-      if (!drop) throw new TemporarilyUnavailableError("Too many registered clients");
-      delete this.db.clients[drop];
-    }
+    const idle = Object.values(this.db.clients).filter((x) => !x.da_dung).sort((a, b) => a.client_id_issued_at - b.client_id_issued_at);
+    for (const x of idle.slice(0, Math.max(0, idle.length - MAX_CLIENTS + 1))) delete this.db.clients[x.client_id];
     // Chi giu truong can dung; khong luu nguyen van du lieu la gui len.
     const client = {
       client_id: c.client_id, client_id_issued_at: c.client_id_issued_at, client_secret: c.client_secret, client_secret_expires_at: c.client_secret_expires_at,
@@ -90,6 +87,8 @@ export class OAuthProvider {
   async authorize(client, params, res) {
     this.checkResource(params.resource);
     this.prune();
+    const same = [...this.pending].filter(([, p]) => p.client.client_id === client.client_id);
+    if (same.length >= MAX_PENDING_CLIENT) this.pending.delete(same[0][0]);
     if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value);
     const id = random();
     this.pending.set(id, { client, params, exp: Date.now() + LOGIN_MS });
@@ -139,6 +138,9 @@ export class OAuthProvider {
     const now = Date.now();
     const end = Date.parse(this.store.get(user).het_han);
     const access = random(), refresh = random();
+    const mine = Object.entries(this.db.tokens).filter(([, t]) => t.user === user).sort((a, b) => a[1].exp - b[1].exp);
+    for (const [k] of mine.slice(0, Math.max(0, mine.length - MAX_TOKENS_USER + 2))) delete this.db.tokens[k];
+    if (this.db.clients[client]) this.db.clients[client].da_dung = true;
     const exp = Math.min(now + ACCESS_MS, end);
     this.db.tokens[sha256(access)] = { kind: "a", client, user, ver, family, exp };
     this.db.tokens[sha256(refresh)] = { kind: "r", client, user, ver, family, exp: Math.min(now + REFRESH_MS, end) };
@@ -158,6 +160,7 @@ export class OAuthProvider {
     }
     this.checkResource(resource);
     this.liveUser(t.user, t.ver, InvalidGrantError);
+    if ((t.uses = (t.uses || 0) + 1) > MAX_REUSE) throw new InvalidGrantError("Refresh token was already used");
     t.used ??= Date.now();
     return this.issue(t.client, t.user, t.ver, t.family);
   }
