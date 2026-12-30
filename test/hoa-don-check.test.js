@@ -180,14 +180,14 @@ test("xoa nhap: hien hoa don sap xoa, chan khi khong co hoac da phat hanh", asyn
   has((await run([], {})).loi, /thiếu query refid/);
 });
 
-const XML = (ky = true) => `<?xml version="1.0"?><HDon><DLHDon Id="TRA1"><TTChung><KHMSHDon>1</KHMSHDon><KHHDon>${KH.slice(1)}</KHHDon><SHDon>5</SHDon></TTChung><NDHDon><NMua><Ten>KHACH THU</Ten></NMua><TToan><TgTTTBSo>21600</TgTTTBSo></TToan></NDHDon></DLHDon>${ky ? "<DSCKS><Signature/></DSCKS>" : ""}</HDon>`;
+const XML = (ky = true) => `<?xml version="1.0"?><HDon><DLHDon Id="TRA1"><TTChung><KHMSHDon>1</KHMSHDon><KHHDon>${KH.slice(1)}</KHHDon><SHDon>5</SHDon></TTChung><NDHDon><NMua><Ten>KHACH THU</Ten></NMua><TToan><TgTTTBSo>21600.000000</TgTTTBSo></TToan></NDHDon></DLHDon>${ky ? "<DSCKS><Signature/></DSCKS>" : ""}</HDon>`;
 test("USB token: phan biet tao XML va phat hanh XML; XML chua ky, sai ma bi chan", async () => {
   const run = (body) => G.prepareInvoice("usb", { body }, fake());
   assert.equal((await run({ SignType: 1, InvoiceData: [pub()] })).kind, "tao_xml");
   has((await run({ SignType: 2, InvoiceData: [pub()] })).loi, /SignType = 1/);
   const p = { RefID: REF, TransactionID: "TRA1", InvSeries: KH, InvoiceData: XML() };
   const g = await run({ signtype: 1, invoicedata: null, publishinvoicedata: [p] });
-  assert.deepEqual(g.loi, []); assert.equal(g.kind, "phat_hanh_xml"); assert.match(g.tomTat[0], /KHÔNG HOÀN LẠI/); assert.match(g.tomTat[1], /số 5.*KHACH THU.*21600/);
+  assert.deepEqual(g.loi, []); assert.equal(g.kind, "phat_hanh_xml"); assert.match(g.tomTat[0], /KHÔNG HOÀN LẠI/); assert.match(g.tomTat[1], /số 5.*KHACH THU.*TỔNG 21\.600;/);
   has((await run({ SignType: 1, PublishInvoiceData: [{ ...p, InvoiceData: XML(false) }] })).loi, /chưa có chữ ký số/);
   has((await run({ SignType: 1, PublishInvoiceData: [{ ...p, TransactionID: "KHAC" }] })).loi, /khác mã trong XML/);
   has((await run({ SignType: 1, PublishInvoiceData: [{ ...p, InvSeries: `1C${YY}TAA` }] })).loi, /khác ký hiệu/);

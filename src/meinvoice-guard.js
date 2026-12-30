@@ -228,7 +228,7 @@ export async function prepareInvoice(kind0, { body, query }, read) {
         if (kh && kh !== x.InvSeries) err(`${t}InvSeries ${tidy(x.InvSeries, 12)} khác ký hiệu trong XML (${tidy(kh, 12)})`);
         const b = badEmail(x.ReceiverEmail); if (b) err(`${t}ReceiverEmail không hợp lệ: ${tidy(b, 60)}`);
         const mua = /<NMua>[\s\S]*?<\/NMua>/.exec(xml)?.[0] ?? "";
-        R.tomTat.push(`${i + 1}. ${tidy(x.InvSeries, 12)} số ${tidy(XML_OF(xml, "SHDon"), 12) || "?"} ngày ${tidy(XML_OF(xml, "NLap"), 12) || "?"}; mua: ${tidy(XML_OF(mua, "Ten") || XML_OF(mua, "HVTNMHang"), 50) || "không tên"}; TỔNG ${tidy(XML_OF(xml, "TgTTTBSo"), 30) || "không đọc được"}; RefID ${tidy(x.RefID, 40)}${x.IsSendEmail === true ? `; GỬI EMAIL tới ${tidy(x.ReceiverEmail, 80) || "không rõ"}` : ""}`);
+        R.tomTat.push(`${i + 1}. ${tidy(x.InvSeries, 12)} số ${tidy(XML_OF(xml, "SHDon"), 12) || "?"} ngày ${tidy(XML_OF(xml, "NLap"), 12) || "?"}; mua: ${tidy(XML_OF(mua, "Ten") || XML_OF(mua, "HVTNMHang"), 50) || "không tên"}; TỔNG ${XML_OF(xml, "TgTTTBSo") ? vnd(Number(XML_OF(xml, "TgTTTBSo"))) : "không đọc được"}; RefID ${tidy(x.RefID, 40)}${x.IsSendEmail === true ? `; GỬI EMAIL tới ${tidy(x.ReceiverEmail, 80) || "không rõ"}` : ""}`);
       }
       R.loi.push(...dupRefs(l));
       if (!R.loi.length) await checkPublished(read, l, R);
