@@ -138,10 +138,10 @@ test("mo ta tham so confirm: ghi ro la legacy, bi bo qua", async () => {
   assert.match(t.inputSchema.properties.confirm.description, /CŨ.*BỎ QUA/);
 });
 
-test("ASP ghi co guard nhung xem truoc noi ro khong co bo kiem tra", async () => {
+test("ASP ghi co guard, xem truoc co bo kiem tra rieng cua ASP", async () => {
   const m = await startMcp({ MISA_ALLOW_WRITE: "1", MISA_BASE_URL: stub.url, ASP_CLIENT_ID: "cid-asp-123456", ASP_ACCESS_CODE: "code-asp-123456", ASP_BRANCH_ID: "B" });
   try {
     const p = await m.call("misa_call", { product: "ASP", method: "POST", path: "/asp/v1/save", body: { voucher: [{ voucher_type: 1 }] } });
-    assert.deepEqual(p.validation, { skipped: "Chưa có bộ kiểm tra cho ASP" });
+    assert.equal(p.validation.ok, false); assert.match(p.validation.errors.join(" "), /thiếu detail/); assert.match(p.validation.note, /tài liệu MISA/);
   } finally { await m.close(); }
 });

@@ -2,6 +2,7 @@
 // CRM khong co bo loc theo nguoi phu trach, nen may chu tu doc nhieu trang roi loc. Chua co du lieu CRM that de do: dang la thi hien rong hoac chan.
 import { fold } from "./permissions.js";
 import { isObj, empty, lower, deny, pick, eachObject } from "./limit-base.js";
+import { absence } from "./crm-lookup.js";
 import crypto from "node:crypto";
 
 // So ten: chi bo qua khac biet ve dang Unicode, khoang trang, hoa thuong. Khong khop gan dung; ky tu an lam ten khac di.
@@ -112,12 +113,14 @@ const LINKS = {
   contacts: [["account_name", "customers"]],
   saleorders: [["account_name", "customers"], ["billing_account", "customers"], ["parent_name", "saleorders"], ["contact_name", "contacts"], ["billing_contact", "contacts"], ["shipping_contact_name", "contacts"]],
 };
-// Ma ghi vao CRM hoac dung de tim: khong khoang trang, ky tu an, chu toan do rong, de hai ma trong giong nhau khong thanh hai ma khac.
+// Ma ghi vao CRM hoac dung de tim: khong ky tu an, chu toan do rong, khoang trang thua, de hai ma trong giong nhau khong thanh hai ma khac.
+// Khoang trang don o giua va ky tu dac biet (& , ; = % ...) di qua duoc: index.js ma hoa URL nen khong chen duoc tham so. Ma co khoang trang con phai khac moi ma bo khoang trang (codeFree).
 function codeText(g, v, label) {
   const s = scalar(v) ? String(v) : "";
-  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N}._\/@+:#()-]{0,99}$/u.test(s) || s.normalize("NFKC") !== s.normalize("NFC")) throw deny(g, `${label} phải là mã viết liền: chỉ gồm chữ, số và các dấu . _ - / @ + : # ( ), không có khoảng trắng hay ký tự ẩn.`);
+  if (s.length > 100 || !/^[\p{L}\p{N}#([][\p{L}\p{M}\p{N}._\/@+:#()[\]&,;=%!*'~|?$-]*(?: [\p{L}\p{M}\p{N}._\/@+:#()[\]&,;=%!*'~|?$-]+)*$/u.test(s) || s.normalize("NFKC") !== s.normalize("NFC")) throw deny(g, `${label} phải là mã viết liền hoặc cách nhau đúng một khoảng trắng ở giữa: chữ, số và các dấu . _ - / @ + : # ( ) [ ] & , ; = % ! * ' ~ | ? $, tối đa 100 ký tự, không có khoảng trắng thừa hay ký tự ẩn.`);
   return s;
 }
+const sameCode = (a, b) => String(a).normalize("NFKC").toLowerCase() === String(b).normalize("NFKC").toLowerCase();
 const codeKey = (v) => String(v).normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 function checkFields(g, res, it, label) {
   if (!isObj(it)) throw deny(g, `${label} phải là đối tượng JSON.`);
@@ -150,15 +153,15 @@ function setOwner(g, it, label, create) {
 // va dem so lan bi tu choi, de khong dung lam cach do xem ma nao dang co o nguoi khac.
 const MAX_REFUSED = 5, REFUSED_MS = 3600e3;
 const refused = new Map(); // ma nhan vien -> { n, het }
-async function codeFree(g, { get, nguoi }, res, code, id) {
+async function codeFree(g, nguoi, get, absent, res, code, id) {
   let r = refused.get(nguoi);
   if (!r || r.het <= Date.now()) refused.set(nguoi, (r = { n: 0, het: Date.now() + REFUSED_MS }));
   if (r.n >= MAX_REFUSED) throw deny(g, "Đã bị từ chối nhiều lần khi ghi mã trên CRM. Tạm dừng ghi bản ghi có mã trong 1 giờ; bỏ trống mã để CRM tự sinh, hoặc báo quản trị.");
   r.n++; // tinh truoc khi hoi CRM, dung duoc thi tra lai: gui nhieu lenh cung luc khong vuot duoc gioi han
-  for (const v of new Set([code, code.toUpperCase(), code.toLowerCase()])) {
+  for (const v of new Set([code, code.replace(/ /g, "")].flatMap((x) => [x, x.toUpperCase(), x.toLowerCase()]))) {
     const x = await get(`/amiscrm/v1/${PATH[res]}/code`, { code: v });
     // Them moi: CRM phai noi ro khong co dong nao. Sua: chi duoc thay chinh ban ghi dang sua. Khong doc duoc = khong cho.
-    if (x.trong || (id && x.rows?.length && x.rows.every((y) => isObj(y) && exact(y, "id", id)))) continue;
+    if ((await absent(x, v)) || (id && x.rows?.length && x.rows.every((y) => isObj(y) && exact(y, "id", id)))) continue;
     throw deny(g, `CRM chưa nhận được bản ghi này: ${CODE[res]} không dùng được hoặc chưa kiểm được. Dùng mã khác, hoặc bỏ trống để CRM tự sinh. Lệnh KHÔNG được gửi.`);
   }
   r.n--;
@@ -185,24 +188,25 @@ function writePlan(g, res, method, body) {
       if (!create) await mustOwn(g, c.get, res, "id", String(it.id));
       for (const [k, to] of LINKS[res]) if (!empty(it[k])) await mustOwn(g, c.get, to, "code", String(it[k]), k);
     }
-    if (c.gui) for (const it of next) if (!empty(it[CODE[res]])) await codeFree(g, c, res, String(it[CODE[res]]), create ? null : String(it.id));
+    const absent = absence(c.get, `/amiscrm/v1/${PATH[res]}`, CODE[res]);
+    if (c.gui) for (const it of next) if (!empty(it[CODE[res]])) await codeFree(g, c.nguoi, c.get, absent, res, String(it[CODE[res]]), create ? null : String(it.id));
   } };
 }
 // Doc lai ban ghi hien tai: phai thay dung ban ghi do va thuoc nguoi duoc phep. Khong doc duoc = khong cho.
 async function mustOwn(g, get, res, by, v, field) {
   const r = await get(`/amiscrm/v1/${PATH[res]}/${by}`, by === "id" ? { ids: v } : { code: v });
-  const hit = (r.rows || []).filter((x) => isObj(x) && (by === "id" ? exact(x, "id", v) : Object.entries(x).some(([k, y]) => fold(k) === CODE[res] && scalar(y) && codeKey(y) === codeKey(v))));
+  const hit = (r.rows || []).filter((x) => isObj(x) && (by === "id" ? exact(x, "id", v) : Object.entries(x).some(([k, y]) => fold(k) === CODE[res] && scalar(y) && sameCode(y, v))));
   if (hit.length && hit.every((x) => owned(g, x))) return;
   const name = JSON.stringify(v.slice(0, 60));
   throw deny(g, field ? `${field}=${name}: không tìm thấy ${LIST[res]} có mã này trong phạm vi phụ trách. Trường ${field} phải ghi đúng ${CODE[res]} (mã), không ghi tên. Lệnh KHÔNG được gửi.` : `Không tìm thấy ${LIST[res]} có ID ${name} trong phạm vi phụ trách, hoặc CRM chưa trả lời được. Lệnh KHÔNG được gửi.`);
 }
-// Tra loi cua lenh ghi: { success, data (ID vua ghi), validate_infos }. Phan con lai bo.
+// Tra loi cua lenh ghi: { success, results (them moi) | data (sua, xoa), validate_infos }. Phan con lai bo.
 function crmResult(d) {
   const plain = (v) => (typeof v === "string" ? (/[[{]/.test(v) ? undefined : v.slice(0, 300)) : v);
   const clean = (v, depth = 0) => {
     if (Array.isArray(v)) return depth > 3 ? undefined : v.slice(0, 200).map((x) => clean(x, depth + 1));
     if (!isObj(v)) return plain(v);
-    return Object.fromEntries(Object.entries(v).filter(([k]) => ["success", "code", "data", "validate_infos", "error_message", "message", "field_name", "_error"].includes(k)).map(([k, x]) => [k, k === "data" && isObj(x) ? undefined : clean(x, depth + 1)]));
+    return Object.fromEntries(Object.entries(v).filter(([k]) => ["success", "code", "data", "results", "validate_infos", "error_message", "message", "field_name", "_error"].includes(k)).map(([k, x]) => [k, ["data", "results"].includes(k) && isObj(x) ? undefined : clean(x, depth + 1)]));
   };
   return { response: clean(d), bo: 0 };
 }

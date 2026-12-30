@@ -189,7 +189,7 @@ function checkVoucher(g, v, label, final, tra) {
 }
 
 // ---- Doi chieu voi danh muc hien tai cua MISA, luc xem truoc va ngay truoc khi gui ----
-const noBank = (g, label) => deny(g, `${label} ghi tài khoản ngân hàng không xác nhận được là của chi nhánh được giao. Bỏ trống mọi trường bank_*, kế toán chọn tài khoản khi lập chứng từ trên AMIS. Lệnh KHÔNG được gửi.`);
+const noBank = (g, label) => deny(g, `${label} ghi tài khoản ngân hàng không xác nhận được là của chi nhánh được giao. Bỏ trống mọi trường bank_*, kế toán chọn tài khoản khi lập chứng từ trên ${g.san_pham === "ASP" ? "MISA ASP. Tài liệu MISA ASP không có API danh mục tài khoản ngân hàng nên không đối chiếu được" : "AMIS"}. Lệnh KHÔNG được gửi.`);
 const eq = (a, b) => lower(a ?? "") === lower(b ?? "");
 async function checkLists(g, { kho, phong, ngan_hang }, rows) {
   const read = async (t, what) => { try { return await rows(t); } catch { throw deny(g, `Không đọc được danh mục ${what} trên MISA nên chưa đối chiếu được chứng từ. Lệnh KHÔNG được gửi. Thử lại sau; nếu vẫn lỗi thì báo quản trị của công ty.`); } };

@@ -128,7 +128,11 @@ test("5. moi truong tro toi khach hang, lien he, don hang deu kiem; ten la, ma c
   assert.equal((await crmW(c, 11, [{ contact_code: "M", contact_name: "Lê Hà", account_name: "KH50" }])).needs_confirmation, true);
   for (const n of [11, 12]) await crmNo(c, n, [{ ...(n === 12 ? { id: "50" } : {}), account_name: "KH51" }], /không tìm thấy khách hàng/);
   await crmNo(c, 11, [{ account_number: "KH51" }], /Bỏ trường này/); await crmNo(c, 18, [{ id: "50", parent_account_name: "KH51" }], /không tìm thấy khách hàng/);
-  for (const m of ["KH51 ", " KH51", "KH 51", "KH51\u200b", "ＫＨ51", "KH\u00ad51", ["KH51"], { a: 1 }, true]) { await crmNo(c, 17, [{ account_number: m }], /viết liền/); await crmNo(c, 23, dh({ account_name: m })); }
+  for (const m of ["KH51 ", " KH51", "KH  51", "KH51\u200b", "ＫＨ51", "KH\u00ad51", ["KH51"], { a: 1 }, true]) { await crmNo(c, 17, [{ account_number: m }], /viết liền/); await crmNo(c, 23, dh({ account_name: m })); }
+  // Mot khoang trang o giua duoc phep, nhung trung ma bo khoang trang cua nguoi khac thi van khong gui; dung lam lien ket thi phai khop dung.
+  const p = await crmW(c, 17, [{ account_number: "KH 51" }]); assert.equal(p.needs_confirmation, true); const sent = crm.sent.length;
+  assert.match((await call(c, "AMISCRM:17", [{ account_number: "KH 51" }], { confirm_token: p.confirm_code })).error, /không dùng được hoặc chưa kiểm được/); assert.equal(crm.sent.length, sent);
+  await crmNo(c, 23, dh({ account_name: "KH 50" }), /không tìm thấy khách hàng/); await crmNo(c, 17, [{ account_number: "Z 1" }, { account_number: "z1" }], /trùng/);
   await crmNo(c, 17, [{ account_number: "Z1" }, { account_number: "z1" }], /trùng/); await crmNo(c, 18, [{ id: "50", website: "a" }, { id: 50, website: "b" }], /trùng/);
   crm.rows.Customers[50].account_name = "CTX"; await crmNo(c, 23, dh({ account_name: "CTX" }), /không ghi tên/);
   await c.close();

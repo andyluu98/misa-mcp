@@ -162,7 +162,7 @@ test("ban xem truoc ghi AMISKT co validation (errors/warnings) va guard_notes; c
   assert.equal(dp.validation.ok, true);
   assert.equal(dp.preview.body.dictionary[0].branch_id, "BR-1");
   const other = await w.call("misa_call", { product: "AMISCRM", method: "POST", path: "/amiscrm/v1/Customers", body: { a: 1 } });
-  assert.equal(other.validation, undefined, "chi AMISKT guarded moi co validation");
+  assert.equal(other.validation.ok, false); assert.match(other.validation.errors[0], /phải là mảng/); // CRM nay da co bo kiem tra rieng
 });
 
 test("ghi danh muc: snapshot truoc khi ghi bi loi -> verification KHONG ket luan (khong gia vo da xac nhan)", async () => {
@@ -196,7 +196,7 @@ test("ASP save: org_company_code lay tu ASP_ORG_CODE (khong phai AMISKT_ORG_CODE
     const pv = await m.call("misa_call", { product: "ASP", method: "POST", path: "/asp/v1/save", body: { voucher: [{ voucher_type: 13 }] } });
     assert.equal(pv.preview.body.org_company_code, "ORG-ASP");
     assert.equal(pv.preview.body.voucher[0].branch_id, "ASP-BR");
-    assert.deepEqual(pv.validation, { skipped: "Chưa có bộ kiểm tra cho ASP" });
+    assert.equal(pv.validation.ok, false); assert.match(pv.validation.errors.join(" "), /thiếu detail/); // da co bo kiem tra ASP
   } finally { await m.close(); }
 });
 
