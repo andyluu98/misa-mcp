@@ -101,6 +101,11 @@ NOT_CALLABLE = {
 PATH_FIXES = {
     K("ASP", "POST", "/amiskt/v1/save", "Đẩy yêu cầu sinh chứng từ Nhập kho"): "/asp/v1/save",  # mo ta: 'len MISA ASP'; cac API chung tu ASP khac deu /asp/v1/save
 }
+PATH_FIXES[K("MEINVOICEBOT", "POST", "/meinvoicebot/v1/{SubscribersId}/{OrganizationId}/invoices/OnvoiceAccountingDateMultiV2", "Thiết lập hạch toán cho nhiều hóa đơn")] = "/meinvoicebot/v1/{SubscribersId}/{OrganizationId}/invoices/InvoiceAccountingDateMultiV2"  # do that 31/12/2026: duong dan trong tai lieu tra 405
+# Ten truong sai trong tai lieu goc: khoa theo path DUNG -> (ten sai, ten dung).
+FIELD_FIXES = {
+    K("MEINVOICEBOT", "POST", "/meinvoicebot/v1/{SubscribersId}/{OrganizationId}/invoices/InvoiceAccountingDateMultiV2", "Thiết lập hạch toán cho nhiều hóa đơn"): ("InvoiceId", "InvoiceIds"),  # do that 31/12/2026: InvoiceId tra Success = false, khong neu ly do
+}
 # Body mau cua MISA dinh khoan nguoc (phieu chi tien mat, chi tien gui ghi No tai khoan tien): doi cho hai tai khoan.
 EXAMPLE_FIXES = {
     K("AMISKT", "POST", "/amiskt/v1/save", "Đẩy yêu cầu sinh chứng từ Chi tiền mặt"): ("1111", "131"),
@@ -108,7 +113,7 @@ EXAMPLE_FIXES = {
 }
 # Dem so lan moi muc override duoc dung: phai dung 1 lan moi muc.
 _hits = {}
-TABLES = {"OVERRIDE_WRITE": OVERRIDE_WRITE, "OVERRIDE_READ": OVERRIDE_READ, "NOT_CALLABLE": NOT_CALLABLE, "PATH_FIXES": PATH_FIXES, "EXAMPLE_FIXES": EXAMPLE_FIXES}
+TABLES = {"OVERRIDE_WRITE": OVERRIDE_WRITE, "OVERRIDE_READ": OVERRIDE_READ, "NOT_CALLABLE": NOT_CALLABLE, "PATH_FIXES": PATH_FIXES, "EXAMPLE_FIXES": EXAMPLE_FIXES, "FIELD_FIXES": FIELD_FIXES}
 
 
 def _use(table, key):
@@ -181,6 +186,13 @@ def annotate(code, e):
         e.pop("callable", None)
         e.pop("note", None)
     add_path_params(e)
+    if key in FIELD_FIXES:
+        _use("FIELD_FIXES", key)
+        a, b = FIELD_FIXES[key]
+        for p in e.get("params") or []:
+            if p.get("in") == "body" and p.get("name") == a:
+                p["name"] = b
+        e["body_example"] = (e.get("body_example") or "").replace('"%s"' % a, '"%s"' % b)
     if key in EXAMPLE_FIXES:
         _use("EXAMPLE_FIXES", key)
         a, b = EXAMPLE_FIXES[key]

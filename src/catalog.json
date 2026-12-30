@@ -4388,7 +4388,7 @@
      "id": "MEINVOICEBOT:11",
      "group": "Nghiệp vụ khác",
      "method": "POST",
-     "path": "/meinvoicebot/v1/{SubscribersId}/{OrganizationId}/invoices/OnvoiceAccountingDateMultiV2",
+     "path": "/meinvoicebot/v1/{SubscribersId}/{OrganizationId}/invoices/InvoiceAccountingDateMultiV2",
      "summary": "Thiết lập hạch toán cho nhiều hóa đơn",
      "description": "API thiết lập thông tin hạch toán cho nhiều hóa đơn đầu vào cùng lúc. Tương tự API markForAccounting nhưng InvoiceId là mảng các ID hóa đơn.\nHeaders bắt buộc:\nClientId - ID được cấp bởi MISA khi đăng ký tích hợp\nAuthorization - Bearer token (JWT) nhận từ API GetToken. Format: Bearer {jwt_token}\nPath parameters:\nSubscribersId - ID subscriber (CompanyID) lấy từ API GetSubscribers\nOrganizationId - ID tổ chức lấy từ API GetOrganizations",
      "params": [
@@ -4408,7 +4408,7 @@
       },
       {
        "in": "body",
-       "name": "InvoiceId",
+       "name": "InvoiceIds",
        "type": "string[]",
        "required": true,
        "desc": "Danh sách ID hóa đơn cần thiết lập hạch toán"
@@ -4435,7 +4435,7 @@
        "desc": ""
       }
      ],
-     "body_example": "{\n \"Accountant\": \"Nguyễn Văn A\",\n \"AccountingDate\": \"2024-07-16\",\n \"InvoiceId\": [\"6695f62aa9637d2e1998037\", \"6695f62aa9637d2e1199838\"],\n \"RefNo\": \"\"\n}",
+     "body_example": "{\n \"Accountant\": \"Nguyễn Văn A\",\n \"AccountingDate\": \"2024-07-16\",\n \"InvoiceIds\": [\"6695f62aa9637d2e1998037\", \"6695f62aa9637d2e1199838\"],\n \"RefNo\": \"\"\n}",
      "read": false
     },
     {

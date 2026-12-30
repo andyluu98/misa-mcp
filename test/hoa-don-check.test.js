@@ -247,3 +247,62 @@ test("danh sach dai: xep vua khung, bao dung cho doc tiep", () => {
   assert.deepEqual(p.response.Data, [{ RefID: "a" }, { RefID: "b" }]); assert.equal(p.trang.doc_tiep, undefined);
   assert.equal(L.shapeList("MEINVOICEBOT:6", { Success: false }, {}), null);
 });
+
+// ---- Dang tra loi do that tren moi truong thu 31/12/2026 (du lieu da thay bang du lieu gia) ----
+// Hoi trang thai theo ma tra cuu: MISA dat ten truong khac khi hoi theo RefID, va kem ket qua gui email.
+const ST = (mail, o = {}) => ({ TransactionID: "TRA1", InvoiceSeries: KH.slice(1), InvTemplate: "1", InvNo: "00000005", PublishStatus: 1, EInvoiceStatus: 1, SendTaxStatus: 2, notificationInfos: mail === undefined ? null : [{ ReceiverName: "KHACH", ReceiverEmail: "a@b.vn", SendEmailStatus: mail }], ...o });
+const MAILBODY = { SendEmailDatas: [{ TransactionID: "TRA1", ReceiverName: "KHACH", ReceiverEmail: "a@b.vn" }], IsInvoiceCode: true, IsInvoiceCalculatingMachine: false };
+test("gui email: ban tom tat co ky hieu; gui lai thi canh bao; ket qua that doc tu trang thai hoa don", async () => {
+  const run = (st) => G.prepareInvoice("gui_email", { body: MAILBODY }, fake({ "MEINVOICE:12": [st] }));
+  const g = await run(ST());
+  assert.deepEqual(g.loi, []); assert.ok(g.tomTat[1].includes(`Hóa đơn ${KH} số 00000005, KHACH -> gửi tới a@b.vn`), g.tomTat[1]); assert.ok(!/undefined/.test(g.tomTat.join()));
+  assert.deepEqual(g.canhBao, []); has((await run(ST(3))).canhBao, /đã từng gửi/);
+  const dang = { Success: true, Data: [{ TransactionID: "TRA1", SendEmailStatus: 1, ErrorCode: null }] };
+  const kq = (st) => say("gui_email", dang, { items: MAILBODY.SendEmailDatas, body: MAILBODY, read: fake({ "MEINVOICE:12": [st] }) });
+  assert.match((await kq(ST(3))).tom_tat, /Đã gửi 1\/1 email\.$/);
+  assert.equal((await kq(ST(2))).that_bai, 1);
+  assert.match((await kq(ST(1))).tom_tat, /Đã gửi 0\/1 email, 1 đang gửi/);
+  assert.deepEqual(G.statusRow(ST(3)).email, ["a@b.vn: đã gửi"]);
+});
+test("phat hanh XML bi tu choi vi chung thu chua dang ky: noi khong hoa don nao, cach tao lai XML", async () => {
+  const k = await say("phat_hanh_xml", { Success: true, ErrorCode: null, CreateInvoiceResult: null, PublishInvoiceResult: JSON.stringify([{ RefID: REF, TransactionID: "TRA1", InvNo: null, InvDate: "0001-01-01T00:00:00+07:06", ErrorCode: "InvalidCertByRegistration", DescriptionErrorCode: "Chữ ký số có số serial chưa được đăng ký sử dụng" }]) }, { items: [{ RefID: REF }] });
+  assert.equal(k.thanh_cong, 0); assert.match(k.tom_tat, /^KHÔNG hóa đơn nào được phát hành/); assert.match(k.loi[0].vi_sao, /serial/); assert.match(k.cach_xu_ly, /tạo lại XML.*tờ khai/);
+  const x = await say("tao_xml", { Success: true, CreateInvoiceResult: [{ RefID: REF, TransactionID: "T", InvNo: "00000054" }] }, { items: [{ RefID: REF }] });
+  assert.match(x.luu_y, /không giữ chỗ/);
+});
+test("chuyen ban giay: noi loi tung hoa don", async () => {
+  const k = await say("chuyen_giay", { Success: true, Data: [{ TransactionID: "A", Data: "x", ErrorCode: "" }, { TransactionID: "B", Data: null, ErrorCode: "InvalidTransactionID" }] });
+  assert.equal(k.thanh_cong, 1); assert.equal(k.loi[0].ma_tra_cuu, "B"); assert.match(k.loi[0].vi_sao, /không có hóa đơn nào/);
+});
+
+const BOT = { Id: "HD1", TemplateNo: "1", Series: "C26TAA", InvoiceNo: "12", InvoiceDate: "2026-09-24T00:00:00+07:00", SellerName: "BEN BAN", TotalAmount: 5000, PaymentDetails: [] };
+const mot = (v) => () => ({ http_status: 200, response: v });
+test("hach toan: hien hoa don va gia tri cu bi ghi de; nhieu hoa don gui bang InvoiceIds; doc lai sau khi ghi", async () => {
+  const b = { Accountant: "KE TOAN", AccountingDate: "2026-12-30", RefNo: "CT1" }, cu = { ...BOT, AccountingDate: "2026-12-23T00:00:00+07:00", RefNo: "CU" };
+  const run = (k, body, d = { Success: true, Data: cu }) => G.prepareInvoice(k, { body, path_params: { organizationid: "ORG" } }, fake({ "MEINVOICEBOT:7": mot(d) }));
+  const a = await run("hach_toan", { ...b, InvoiceId: "HD1" });
+  assert.deepEqual(a.loi, []); assert.match(a.tomTat[1], /1C26TAA số 12.*BEN BAN.*GHI ĐÈ.*2026-12-23, chứng từ CU/); assert.ok(!/5\.000/.test(a.tomTat.join()), "khong lo so tien");
+  const n = await run("hach_toan_nhieu", { ...b, InvoiceId: ["HD1", "HD2"] });
+  assert.deepEqual(n.body, { ...b, InvoiceIds: ["HD1", "HD2"] }, "ten truong trong tai lieu sai: MISA chi nhan InvoiceIds");
+  has((await run("hach_toan", { ...b, InvoiceId: ["HD1"] })).loi, /MEINVOICEBOT:11/); has((await run("hach_toan_nhieu", { ...b, InvoiceIds: ["A", "A"] })).loi, /lặp/);
+  has((await run("hach_toan", { ...b, InvoiceId: "SAI" }, { Success: false, ErrorCode: "404" })).loi, /không tìm thấy/);
+  const kq = (d, http = 200, r = { Success: true, Data: true }) => say("hach_toan", r, { http, items: ["HD1"], body: b, read: fake({ "MEINVOICEBOT:7": mot({ Success: true, Data: d }) }) });
+  assert.match((await kq({ ...BOT, AccountingDate: "2026-12-30T00:00:00+07:00" })).tom_tat, /đọc lại thấy đúng/);
+  assert.match((await kq(cu)).tom_tat, /CHƯA đổi/);
+  assert.match((await kq(cu, 200, { Success: false, Data: false })).tom_tat, /KHÔNG cập nhật được/);
+  assert.match((await kq(cu, 405, { _raw: "" })).tom_tat, /HTTP 405/);
+});
+test("thanh toan: noi ro khong xoa lai duoc, doi han thanh toan, lech tong", async () => {
+  const b = { InvoiceId: "HD1", PaymentDate: "2026/12/30", PaymentPair: "A", TotalAmountPayment: 1000, TotalAmountNotPayment: 4000, AmountPayment: 5 };
+  const run = (o = {}, d = BOT) => G.prepareInvoice("thanh_toan", { body: { ...b, ...o } }, fake({ "MEINVOICEBOT:7": mot({ Success: true, Data: d }) }));
+  const g = await run(); assert.deepEqual([g.loi, g.canhBao], [[], []]); assert.match(g.tomTat.join("\n"), /BEN BAN[\s\S]*KHÔNG xóa lại được/);
+  assert.match((await run({ AmountPayment: 4 })).tomTat.join(), /HẠN thanh toán mới/);
+  has((await run({ TotalAmountNotPayment: 1 })).canhBao, /không bằng tổng/); has((await run({}, { ...BOT, PaymentDetails: [{}] })).canhBao, /đã có 1 dòng/);
+  const k = await say("thanh_toan", { Success: true, Data: { PaymentDetails: [{ PayerName: "A", PaymentDate: "2026-12-30T00:00:00", PaymentAmount: 1000 }], PaymentNumber: 1, PaymentDueDate: "2026-12-30T00:00:00" }, IsErrorBusiness: false });
+  assert.equal(k.so_dong_lich_su, 1); assert.equal(k.han_thanh_toan, "2026-12-30");
+  assert.match(G.howToLook("thanh_toan", ["HD1"]).cach_doc, /PaymentDetails/);
+});
+test("danh muc: API hach toan nhieu hoa don dung duong dan va ten truong MISA that su nhan", async () => {
+  const fs = await import("node:fs"), e = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8")).products.MEINVOICEBOT.endpoints.find((x) => x.id === "MEINVOICEBOT:11");
+  assert.match(e.path, /\/InvoiceAccountingDateMultiV2$/); assert.match(e.body_example, /"InvoiceIds"/); assert.equal(G.invoiceKind("MEINVOICEBOT", "POST", e.path), "hach_toan_nhieu");
+});

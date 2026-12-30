@@ -15,7 +15,7 @@ const KINDS = [
   ["POST", /^\/receipt123$/, "bien_lai"],
   ["POST", /^\/invoiceweb\/insert$/, "tao_nhap"], ["POST", /^\/invoiceweb\/preview$/, "xem_truoc_nhap"], ["DELETE", /^\/invoiceweb\/delete$/, "xoa_nhap"], ["POST", /^\/invoiceweb\/templates$/, "mau_nhap"],
 ];
-const BOT_KINDS = [["POST", /\/invoices\/(invoiceaccountingdatev2|onvoiceaccountingdatemultiv2)$/, "hach_toan"], ["POST", /\/invoices\/invoicepayment$/, "thanh_toan"], ["POST", /\/download\/zip$/, "tao_khoa_zip"], ["GET", /\/download\/[^/]+\/download$/, "tai_zip"]];
+const BOT_KINDS = [["POST", /\/invoices\/invoiceaccountingdatev2$/, "hach_toan"], ["POST", /\/invoices\/invoiceaccountingdatemultiv2$/, "hach_toan_nhieu"], ["POST", /\/invoices\/invoicepayment$/, "thanh_toan"], ["POST", /\/download\/zip$/, "tao_khoa_zip"], ["GET", /\/download\/[^/]+\/download$/, "tai_zip"]];
 export function invoiceKind(code, method, path) {
   const list = code === "MEINVOICE" ? KINDS : code === "MEINVOICEBOT" ? BOT_KINDS : [], p = String(path).toLowerCase().replace(/\/+$/, "");
   return list.find(([m, re]) => m === method && re.test(p))?.[2] || null;
@@ -51,7 +51,7 @@ export function overallError(d, http) {
   const list = (v) => (Array.isArray(v) && v.length ? v.map((x) => cut(x, 200)).join("; ") : "");
   const desc = get(d, "DescriptionErrorCode") || get(d, "ErrorDescription") || get(d, "Message") || get(d, "_error") || list(get(d, "Errors")) || list(get(d, "ErrorCode")) || (typeof get(d, "Data") === "string" ? get(d, "Data") : "");
   const at = get(d, "RetryAt") || get(d, "UnblockAt");
-  return { ma_loi: cut(pick, 160) || undefined, vi_sao: reason(pick, desc), goi_lai_sau: at ? cut(at, 40) : undefined };
+  return { ma_loi: cut(pick, 160) || undefined, vi_sao: http >= 400 && !pick && !desc ? `MISA trả HTTP ${http}, không nêu lý do` : reason(pick, desc), goi_lai_sau: at ? cut(at, 40) : undefined };
 }
 
 // Ket qua phat hanh, tao XML va loi hoa don nhap duoc MISA goi trong chuoi JSON: mo ra de doc duoc va de tach tep XML.
@@ -133,13 +133,18 @@ async function statusByRef(read, invs) {
 }
 const TAX = { 0: "chưa gửi cơ quan thuế", 1: "đã gửi cơ quan thuế, chờ kết quả", 2: "hợp lệ, cơ quan thuế chấp nhận", 3: "KHÔNG hợp lệ, cơ quan thuế từ chối", 4: "thông điệp gửi cơ quan thuế không hợp lệ" };
 const EINV = { 1: "hóa đơn gốc", 2: "đã bị hủy", 3: "hóa đơn thay thế", 5: "hóa đơn điều chỉnh" };
+const MAIL = { 0: "chưa gửi", 1: "đang gửi", 2: "gửi lỗi", 3: "đã gửi", 4: "đã yêu cầu gửi" };
+const mails = (x) => [get(x, "notificationInfos") ?? []].flat().filter((m) => isObj(m) && get(m, "ReceiverEmail"));
+const mailTo = (x, to) => { const l = emails(to).map((e) => e.toLowerCase()); return mails(x).filter((m) => emails(get(m, "ReceiverEmail")).some((e) => l.includes(e.toLowerCase()))); };
+// Hoi theo ma tra cuu (inputType = 1) thi ten truong khac khi hoi theo RefID: InvoiceSeries, InvTemplate thay cho InvSeries, InvTempl.
 export function statusRow(x) {
   const lq = get(x, "RefInvoiceStatus"), tt = get(x, "EInvoiceStatus"), st = get(x, "SendTaxStatus");
   return {
-    RefID: get(x, "RefID"), ky_hieu: `${get(x, "InvTempl") ?? ""}${get(x, "InvSeries") ?? ""}` || undefined, so_hoa_don: get(x, "InvNo") || undefined, ngay: String(get(x, "InvDate") ?? "").slice(0, 10) || undefined,
+    RefID: get(x, "RefID"), ky_hieu: `${get(x, "InvTempl") ?? get(x, "InvTemplate") ?? ""}${get(x, "InvSeries") ?? get(x, "InvoiceSeries") ?? ""}` || undefined, so_hoa_don: get(x, "InvNo") || undefined, ngay: String(get(x, "InvDate") ?? "").slice(0, 10) || undefined,
     ma_tra_cuu: get(x, "TransactionID") || undefined, ma_co_quan_thue: get(x, "InvoiceCode") || undefined,
     phat_hanh: get(x, "PublishStatus") === 1 ? "đã phát hành" : `chưa phát hành xong (PublishStatus = ${cut(get(x, "PublishStatus"), 10)})`, thue: TAX[st] || `SendTaxStatus = ${cut(st, 10)}`,
     tinh_trang: tt === 1 && lq === 3 ? "đã bị thay thế" : tt === 1 && lq === 5 ? "đã bị điều chỉnh" : EINV[tt] || undefined, da_xoa: get(x, "IsDelete") === true || undefined,
+    email: mails(x).length ? mails(x).map((m) => `${tidy(get(m, "ReceiverEmail"), 100)}: ${MAIL[get(m, "SendEmailStatus")] || "không rõ"}`) : undefined,
   };
 }
 
@@ -185,7 +190,16 @@ const boolish = (v) => (v === true || v === "true" ? true : v === false || v ===
 
 // read(id, args) = goi API doc bang quyen he thong, tra { http_status, response }.
 // Tra ve { kind, body, query, loi, canhBao, ghiChu, tomTat, items }. loi khac rong = khong gui.
-export async function prepareInvoice(kind0, { body, query }, read) {
+const PAID = { 0: "không thiết lập", 1: "chưa thanh toán", 2: "thanh toán toàn phần", 3: "quá hạn", 4: "đến hạn", 5: "thanh toán một phần" };
+// Hoa don dau vao sap ghi: doc de nguoi duyet thay dung hoa don nao. Khong ghi so tien vi vai tro co the dang an gia.
+async function inputInvoice(read, id, path_params, R) {
+  const r = await read("MEINVOICEBOT:7", { path_params: { ...path_params, invoiceid: id } }), d = get(r?.response, "Data");
+  if (isObj(d)) return d;
+  if (r?.http_status === 200) R.loi.push(`không tìm thấy hóa đơn đầu vào có Id ${tidy(id, 40)}`); else R.canhBao.push(`không đọc được hóa đơn ${tidy(id, 40)} để đối chiếu (${overallError(r?.response, r?.http_status)?.vi_sao ?? "không rõ"})`);
+  return null;
+}
+const inputName = (d) => `Hóa đơn ${tidy(get(d, "TemplateNo"), 5)}${tidy(get(d, "Series"), 12)} số ${tidy(get(d, "InvoiceNo"), 15)} ngày ${cut(get(d, "InvoiceDate"), 10).slice(0, 10)}, bên bán ${tidy(get(d, "SellerName"), 60)}`;
+export async function prepareInvoice(kind0, { body, query, path_params }, read) {
   const R = { kind: kind0, body, query, loi: [], canhBao: [], daDien: new Set(), tomTat: [], items: [] };
   const err = (s) => s && R.loi.push(s);
   const fin = () => ({ ...R, daDien: undefined, ghiChu: R.daDien.size ? [`Đã tự điền theo công thức hoặc giá trị mặc định trong tài liệu MISA: ${[...R.daDien].join(", ")}.`] : [] });
@@ -291,7 +305,9 @@ export async function prepareInvoice(kind0, { body, query }, read) {
         const s = rows.get(String(x.TransactionID)), r = s && statusRow(s);
         if (!s) return err(`không tìm thấy hóa đơn mã tra cứu ${tidy(x.TransactionID, 30)}; kiểm lại mã và hai cờ IsInvoiceCode, IsInvoiceCalculatingMachine`);
         if ([3, 4].includes(get(s, "SendTaxStatus")) || (body.IsInvoiceCode && get(s, "SendTaxStatus") !== 2)) return err(`hóa đơn số ${r.so_hoa_don}: ${r.thue}. MISA chỉ cho gửi hóa đơn hợp lệ, đã được cấp mã`);
-        R.tomTat.push(`${i + 1}. Hóa đơn ${r.ky_hieu} số ${r.so_hoa_don}, người mua ${tidy(get(s, "BuyerName") || get(s, "BuyerFullName"), 50) || "không tên"} -> gửi tới ${tidy(x.ReceiverEmail, 100)}${x.CCEmail ? `, đồng gửi ${tidy(x.CCEmail, 80)}` : ""}`);
+        if (mailTo(s, x.ReceiverEmail).some((m) => get(m, "SendEmailStatus") === 3)) R.canhBao.push(`hóa đơn số ${r.so_hoa_don} đã từng gửi tới ${tidy(x.ReceiverEmail, 100)}; gửi nữa là khách nhận hai thư`);
+        const mua = tidy(get(s, "BuyerName") || get(s, "BuyerFullName") || x.ReceiverName, 50);
+        R.tomTat.push(`${i + 1}. Hóa đơn ${r.ky_hieu ?? ""} số ${r.so_hoa_don}${mua ? `, ${mua}` : ""} -> gửi tới ${tidy(x.ReceiverEmail, 100)}${x.CCEmail ? `, đồng gửi ${tidy(x.CCEmail, 80)}` : ""}`);
       });
       R.items = l; R.tomTat.unshift("GỬI EMAIL HÓA ĐƠN RA NGOÀI CÔNG TY. Email đã gửi không thu hồi được. Kiểm đúng địa chỉ người nhận.");
       break;
@@ -317,12 +333,19 @@ export async function prepareInvoice(kind0, { body, query }, read) {
       R.tomTat = [`XÓA hóa đơn nháp, không khôi phục được: ${tidy(get(d, "InvSeries"), 12)} ngày ${String(get(d, "InvDate") ?? "").slice(0, 10)}; mua: ${tidy(get(d, "AccountObjectName") || get(d, "ContactName"), 60) || "không tên"}; tổng ${vnd(get(d, "TotalAmountOC"))} ${tidy(get(d, "CurrencyCode"), 5)}; RefID ${ref}.`];
       break;
     }
-    case "hach_toan": {
-      const ids = body?.InvoiceId;
-      if (!(Array.isArray(ids) ? ids.length && ids.every((x) => typeof x === "string" && x) : typeof ids === "string" && ids)) err("thiếu InvoiceId");
+    case "hach_toan": case "hach_toan_nhieu": {
+      const nhieu = R.kind === "hach_toan_nhieu", v = nhieu ? body?.InvoiceIds ?? body?.InvoiceId : body?.InvoiceId, ids = nhieu ? [v ?? []].flat() : [v];
+      if (!ids.length || !ids.every((x) => typeof x === "string" && x)) err(nhieu ? "thiếu InvoiceIds (mảng Id hóa đơn đầu vào)" : "thiếu InvoiceId (Id một hóa đơn đầu vào; nhiều hóa đơn thì dùng MEINVOICEBOT:11)");
+      if (new Set(ids).size !== ids.length) err("InvoiceIds có hóa đơn bị lặp");
+      if (ids.length > 50) err("tối đa 50 hóa đơn mỗi lần để người duyệt đọc hết được"); // tai lieu khong neu gioi han
       if (blank(body?.Accountant)) err("thiếu Accountant (tên kế toán)");
       if (!isDay(body?.AccountingDate)) err("AccountingDate phải có dạng yyyy-MM-dd");
-      R.tomTat = [`Đặt ngày hạch toán ${tidy(body?.AccountingDate, 12)} cho ${Array.isArray(ids) ? ids.length : 1} hóa đơn trên Xử lý hóa đơn, kế toán: ${tidy(body?.Accountant, 60)}.`];
+      if (R.loi.length) break;
+      const { InvoiceId: _bo, InvoiceIds: _bo2, ...con } = body;
+      R.body = nhieu ? { ...con, InvoiceIds: ids } : body;
+      R.items = ids;
+      R.tomTat = [`Đặt ngày hạch toán ${body.AccountingDate}, kế toán ${tidy(body.Accountant, 60)}${blank(body.RefNo) ? "" : `, số chứng từ ${tidy(body.RefNo, 40)}`} cho ${ids.length} hóa đơn trên Xử lý hóa đơn:`];
+      for (const [k, id] of ids.entries()) { const d = await inputInvoice(read, id, path_params, R); if (d) R.tomTat.push(`${k + 1}. ${inputName(d)}${get(d, "AccountingDate") ? `; GHI ĐÈ ngày hạch toán cũ ${cut(get(d, "AccountingDate"), 10).slice(0, 10)}, chứng từ ${tidy(get(d, "RefNo"), 40) || "không có"}` : ""}`); }
       break;
     }
     case "thanh_toan": {
@@ -330,7 +353,16 @@ export async function prepareInvoice(kind0, { body, query }, read) {
       if (!/^\d{4}\/\d{2}\/\d{2}$/.test(String(body?.PaymentDate)) || !isDay(String(body?.PaymentDate).replace(/\//g, "-"))) err("PaymentDate phải có dạng yyyy/MM/dd");
       for (const k of ["TotalAmountPayment", "TotalAmountNotPayment"]) if (typeof body?.[k] !== "number") err(`${k} phải là số`);
       if (![0, 1, 2, 3, 4, 5].includes(body?.AmountPayment)) err("AmountPayment (trạng thái thanh toán) phải từ 0 đến 5");
-      R.tomTat = [`Cập nhật thanh toán hóa đơn ${tidy(body?.InvoiceId, 40)}: đã trả ${vnd(body?.TotalAmountPayment)}, còn ${vnd(body?.TotalAmountNotPayment)}, ngày ${tidy(body?.PaymentDate, 12)}.`];
+      if (R.loi.length) break;
+      const d = await inputInvoice(read, body.InvoiceId, path_params, R);
+      if (d) {
+        const tong = get(d, "TotalAmount"), truoc = [get(d, "PaymentDetails") ?? []].flat().length;
+        if (typeof tong === "number" && Math.abs(body.TotalAmountPayment + body.TotalAmountNotPayment - tong) > 1) R.canhBao.push("số đã trả cộng số còn lại không bằng tổng tiền của hóa đơn");
+        if (truoc) R.canhBao.push(`hóa đơn đã có ${truoc} dòng lịch sử thanh toán; lần ghi này thêm một dòng nữa`);
+      }
+      R.items = [body.InvoiceId];
+      R.tomTat = [`Ghi thanh toán: đã trả ${vnd(body.TotalAmountPayment)}, còn lại ${vnd(body.TotalAmountNotPayment)}, ngày ${body.PaymentDate}, trạng thái "${PAID[body.AmountPayment]}", người trả ${tidy(body.PaymentPair, 60) || "không ghi"}.`, ...(d ? [`1. ${inputName(d)}`] : []),
+        "KHÔNG xóa lại được qua API: mỗi lần ghi thêm một dòng vào lịch sử thanh toán, kể cả khi số tiền là 0.", ...(body.AmountPayment === 4 ? [`Với trạng thái "đến hạn", MISA lấy ngày ${body.PaymentDate} làm HẠN thanh toán mới.`] : [])];
       break;
     }
     case "tao_khoa_zip": {
@@ -375,6 +407,7 @@ export function releaseRefs(items, unclear = false) {
 // Cach tra khi khong ro ket qua: viet san dung lenh doc can goi.
 export function howToLook(kind, items) {
   if (kind === "gui_email") return { huong_dan: "Không gửi lại. Mở meInvoice, xem lịch sử gửi email của hóa đơn, hoặc hỏi người nhận." };
+  if (["hach_toan", "hach_toan_nhieu", "thanh_toan"].includes(kind) && items?.length) return { tra_lai: items.slice(0, 5).map((id) => ({ cong_cu: "misa_read_endpoint", id: "MEINVOICEBOT:7", path_params: { InvoiceId: id } })), cach_doc: kind === "thanh_toan" ? "Xem PaymentDetails: đã có dòng vừa ghi thì KHÔNG gửi lại, vì mỗi lần gửi thêm một dòng." : "Xem AccountingDate, Accountant, RefNo đã đúng chưa." };
   if (!items?.length || !items[0]?.RefID) return undefined;
   const calls = kind === "bien_lai" ? [{ cong_cu: "misa_read_endpoint", id: "MEINVOICE:20", body: items.map((x) => x.RefID) }]
     : kind === "tao_nhap" ? [{ cong_cu: "misa_read_endpoint", id: "MEINVOICE:28", query: { invoiceWithCode: flagsOf(items[0]).invoiceWithCode }, body: items.map((x) => x.RefID) }]
@@ -386,7 +419,7 @@ export function howToLook(kind, items) {
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 export const POLL = { lan: 3, ms: Number(env("MISA_HOA_DON_CHO_MS", "4000")) || 0 }; // tai lieu MISA: cach 3 toi 5 giay, toi da 3 lan
 // response = tra loi da mo JSON. Tra ve ket_qua de nguoi dung doc, hoac undefined neu khong co gi them.
-export async function explainInvoice(kind, { http, response: d, items = [], query, path_params, read, sleep = sleepMs }) {
+export async function explainInvoice(kind, { http, response: d, items = [], query, path_params, body, read, sleep = sleepMs }) {
   const chung = overallError(d, http), ref = (x) => String(get(x, "RefID") ?? "").toLowerCase();
   const nguoi = (x) => ({ RefID: x.RefID, nguoi_mua: tidy(buyerOf(x), 60) || undefined });
   const failAll = (cau) => ({ thanh_cong: 0, that_bai: items.length || undefined, tom_tat: `${cau}: ${chung.vi_sao}`, loi_chung: chung });
@@ -398,7 +431,8 @@ export async function explainInvoice(kind, { http, response: d, items = [], quer
       const r = by.get(String(x.RefID).toLowerCase()) || (rows.length === items.length && !ref(rows[i]) ? rows[i] : null), e = r && itemErr(r);
       if (!r) khongRo.push({ thu_tu: i + 1, ...nguoi(x) }); else if (e) loi.push({ thu_tu: i + 1, ...nguoi(x), ...e }); else ok.push([x, r]);
     });
-    if (kind === "tao_xml") return { thanh_cong: ok.length, that_bai: loi.length, tom_tat: `Đã tạo XML cho ${ok.length}/${items.length} hóa đơn. CHƯA phát hành: còn phải ký số rồi gửi XML đã ký.`, xml: ok.map(([x, r]) => ({ RefID: x.RefID, TransactionID: get(r, "TransactionID"), InvSeries: get(r, "InvSeries"), so_hoa_don: get(r, "InvNo") })), loi: loi.length ? loi : undefined, khong_ro: khongRo.length ? khongRo : undefined,
+    const usb = loi.length && ["tao_xml", "phat_hanh_xml"].includes(kind);
+    if (kind === "tao_xml") return { thanh_cong: ok.length, that_bai: loi.length, tom_tat: `Đã tạo XML cho ${ok.length}/${items.length} hóa đơn. CHƯA phát hành: còn phải ký số rồi gửi XML đã ký.`, luu_y: "Số hóa đơn trong XML chỉ là số dự kiến, MISA không giữ chỗ: ký và phát hành ngay, lần lượt từng lô. Nếu có hóa đơn khác cùng ký hiệu phát hành trước, hoặc sửa nội dung, thì tạo lại XML; mỗi lần tạo có mã tra cứu mới, chỉ dùng XML mới nhất.", xml: ok.map(([x, r]) => ({ RefID: x.RefID, TransactionID: get(r, "TransactionID"), InvSeries: get(r, "InvSeries"), so_hoa_don: get(r, "InvNo") })), loi: loi.length ? loi : undefined, khong_ro: khongRo.length ? khongRo : undefined,
       buoc_tiep: ["Trên máy có cắm USB token và đã cài công cụ ký số MISA: gửi từng XML tới http://TÊN-MÁY:12019/api/SignXML (cổng 12019 đến 12023) với PinCode và XmlContent. Mã PIN chỉ nhập tại máy đó, không đưa vào Claude.", "Lấy chuỗi PayLoad (XML đã ký), gọi MEINVOICE:10 với SignType = 1 và PublishInvoiceData gồm RefID, TransactionID, InvSeries ở trên, InvoiceData = XML đã ký, giữ nguyên từng ký tự."] };
     const done = ok.map(([x, r]) => ({ RefID: x.RefID, nguoi_mua: tidy(buyerOf(x), 60) || undefined, ky_hieu: get(r, "InvSeries") || x.InvSeries, so_hoa_don: get(r, "InvNo") || undefined, ma_tra_cuu: get(r, "TransactionID") || undefined, ma_co_quan_thue: get(r, "InvCode") || undefined }));
     let tra; // ly do khong tra duoc trang thai
@@ -418,12 +452,12 @@ export async function explainInvoice(kind, { http, response: d, items = [], quer
     const tuChoi = done.filter((x) => /KHÔNG hợp lệ|không hợp lệ/.test(x.thue || "")).length;
     return {
       thanh_cong: done.length, that_bai: loi.length,
-      tom_tat: `Đã phát hành ${done.length}/${items.length} ${doiTuong}${loi.length ? `, ${loi.length} bị từ chối` : ""}${khongRo.length ? `, ${khongRo.length} chưa rõ` : ""}.${done.length === 1 && done[0].so_hoa_don ? ` Số ${done[0].so_hoa_don}, mã tra cứu ${done[0].ma_tra_cuu ?? "chưa có"}.` : ""}${tuChoi ? ` CHÚ Ý: ${tuChoi} hóa đơn bị cơ quan thuế từ chối.` : ""}`,
+      tom_tat: `${!done.length && !khongRo.length ? `KHÔNG ${doiTuong} nào được phát hành` : `Đã phát hành ${done.length}/${items.length} ${doiTuong}`}${loi.length ? `, ${loi.length} bị từ chối` : ""}${khongRo.length ? `, ${khongRo.length} chưa rõ` : ""}.${done.length === 1 && done[0].so_hoa_don ? ` Số ${done[0].so_hoa_don}, mã tra cứu ${done[0].ma_tra_cuu ?? "chưa có"}.` : ""}${tuChoi ? ` CHÚ Ý: ${tuChoi} hóa đơn bị cơ quan thuế từ chối.` : ""}`,
       da_phat_hanh: done.length ? done : undefined, loi: loi.length ? loi : undefined,
       khong_ro: khongRo.length ? { hoa_don: khongRo, ...howToLook(kind, items.filter((x) => khongRo.some((k) => k.RefID === x.RefID))) } : undefined,
       loi_tra_trang_thai: tra, loi_chung: chung || undefined,
       buoc_tiep: done.length && kind !== "bien_lai" ? "Tải bản PDF hoặc XML: MEINVOICE:14 với mã tra cứu. Gửi email cho khách: MEINVOICE:11 sau khi cơ quan thuế chấp nhận." : undefined,
-      cach_xu_ly: loi.length ? "Sửa đúng hóa đơn lỗi rồi gửi lại RIÊNG các hóa đơn đó với RefID cũ. Không gửi lại hóa đơn đã phát hành." : undefined,
+      cach_xu_ly: usb ? "Sửa nguyên nhân, tạo lại XML (MEINVOICE:8) với RefID cũ, ký lại rồi phát hành RIÊNG các hóa đơn lỗi. Chứng thư số trong USB token phải nằm trong tờ khai đăng ký sử dụng hóa đơn điện tử đã được cơ quan thuế chấp nhận." : loi.length ? "Sửa đúng hóa đơn lỗi rồi gửi lại RIÊNG các hóa đơn đó với RefID cũ. Không gửi lại hóa đơn đã phát hành." : undefined,
     };
   }
   if (kind === "tao_nhap") {
@@ -448,11 +482,21 @@ export async function explainInvoice(kind, { http, response: d, items = [], quer
     return bad ? { thanh_cong: 0, that_bai: 1, tom_tat: `KHÔNG xóa được hóa đơn nháp: ${bad.vi_sao}`, loi_chung: bad } : { thanh_cong: 1, that_bai: 0, tom_tat: "Đã xóa hóa đơn nháp." };
   }
   if (kind === "gui_email") {
-    const rows = asList(get(d, "Data")).filter(isObj), T = { 0: "chưa gửi", 1: "đang gửi", 2: "gửi lỗi", 3: "đã gửi", 4: "đã yêu cầu gửi" };
+    const rows = asList(get(d, "Data")).filter(isObj), T = MAIL;
     if (!rows.length && chung) return failAll("Không gửi được email");
-    const kq = rows.map((x) => { const e = itemErr(x), s = get(x, "SendEmailStatus"); return { ma_tra_cuu: get(x, "TransactionID"), trang_thai: T[s] || cut(s, 20), ...(e || {}), _hong: !!e || s === 2 }; }), hong = kq.filter((x) => x._hong).length;
+    // MISA tra "dang gui"; ket qua that nam o trang thai hoa don vai giay sau.
+    const cho = rows.filter((x) => !itemErr(x) && get(x, "SendEmailStatus") !== 3), cuoi = new Map();
+    for (let i = 0; i < POLL.lan && cho.length > cuoi.size; i++) {
+      await sleep(POLL.ms);
+      try {
+        const st = await read("MEINVOICE:12", { query: { inputType: 1, invoiceWithCode: body?.IsInvoiceCode, invoiceCalcu: body?.IsInvoiceCalculatingMachine }, body: cho.map((x) => get(x, "TransactionID")) });
+        for (const s of asList(get(st?.response, "Data")).filter(isObj)) { const id = String(get(s, "TransactionID")), to = items.find((x) => String(x.TransactionID) === id)?.ReceiverEmail, m = mailTo(s, to).at(-1); if ([2, 3].includes(get(m, "SendEmailStatus"))) cuoi.set(id, get(m, "SendEmailStatus")); }
+      } catch { /* tra trang thai chi de bao ket qua som, khong anh huong lenh da gui */ }
+    }
+    const kq = rows.map((x) => { const e = itemErr(x), s = cuoi.get(String(get(x, "TransactionID"))) ?? get(x, "SendEmailStatus"); return { ma_tra_cuu: get(x, "TransactionID"), trang_thai: T[s] || cut(s, 20), ...(e || {}), _hong: !!e || s === 2 }; }), hong = kq.filter((x) => x._hong).length;
     kq.forEach((x) => delete x._hong);
-    return { thanh_cong: kq.length - hong, that_bai: hong, tom_tat: `MISA nhận gửi ${kq.length - hong}/${items.length} email${hong ? `, ${hong} lỗi` : ""}.`, chi_tiet: kq, loi_chung: chung || undefined };
+    const xong = kq.filter((x) => x.trang_thai === MAIL[3]).length;
+    return { thanh_cong: kq.length - hong, that_bai: hong, tom_tat: `Đã gửi ${xong}/${items.length} email${hong ? `, ${hong} lỗi` : ""}${kq.length - hong - xong ? `, ${kq.length - hong - xong} đang gửi (tra lại bằng MEINVOICE:12, mục email)` : ""}.`, chi_tiet: kq, loi_chung: chung || undefined };
   }
   if (kind === "trang_thai") {
     if (chung) return { tom_tat: `Không tra được: ${chung.vi_sao}`, loi_chung: chung };
@@ -460,9 +504,21 @@ export async function explainInvoice(kind, { http, response: d, items = [], quer
     if (!rows.length) return { tom_tat: "Không thấy hóa đơn nào. MISA trả rỗng cả khi hỏi sai loại: thử lại với invoiceWithCode (true = có mã, ký hiệu có chữ C ở vị trí 2), invoiceCalcu (true = máy tính tiền, chữ M ở vị trí 5) và inputType (1 = mã tra cứu, 2 = RefID) cho đúng.", da_hoi: query };
     return { hoa_don: rows.map(statusRow) };
   }
-  if (["hach_toan", "thanh_toan"].includes(kind)) {
+  if (kind === "chuyen_giay") {
+    const rows = asList(get(d, "Data")).filter(isObj), loi = rows.flatMap((x) => { const e = itemErr(x); return e ? [{ ma_tra_cuu: get(x, "TransactionID"), ...e }] : []; });
+    if (!rows.length) return failAll2(chung, "Không chuyển đổi được hóa đơn nào");
+    return { thanh_cong: rows.length - loi.length, that_bai: loi.length, tom_tat: `Đã tạo bản chuyển đổi cho ${rows.length - loi.length}/${rows.length} hóa đơn. In tệp PDF, người chuyển đổi ký tên.`, loi: loi.length ? loi : undefined };
+  }
+  if (["hach_toan", "hach_toan_nhieu", "thanh_toan"].includes(kind)) {
     const bad = chung || (no(get(d, "Data")) ? { vi_sao: reason("", get(d, "Message") || "MISA trả kết quả false") } : null);
-    return bad ? { thanh_cong: 0, tom_tat: `KHÔNG cập nhật được: ${bad.vi_sao}`, loi_chung: bad } : { thanh_cong: 1, tom_tat: "MISA đã nhận cập nhật." };
+    if (bad) return { thanh_cong: 0, tom_tat: `KHÔNG cập nhật được: ${bad.vi_sao}`, loi_chung: bad };
+    if (kind === "thanh_toan") { const k = get(d, "Data"); return { thanh_cong: 1, tom_tat: "MISA đã ghi thanh toán.", so_dong_lich_su: get(k, "PaymentNumber"), han_thanh_toan: get(k, "PaymentDueDate") ? cut(get(k, "PaymentDueDate"), 10).slice(0, 10) : undefined }; }
+    // Doc lai: tra loi cua MISA chi la true, khong noi hoa don nao da ghi.
+    const lech = []; let docLai = 0;
+    for (const id of items) {
+      try { const x = get((await read("MEINVOICEBOT:7", { path_params: { ...path_params, invoiceid: id } }))?.response, "Data"); if (!isObj(x)) continue; docLai++; if (String(get(x, "AccountingDate") ?? "").slice(0, 10) !== body?.AccountingDate) lech.push(`${id}: ngày hạch toán đang là ${String(get(x, "AccountingDate") ?? "").slice(0, 10) || "trống"}`); } catch { /* khong doc lai duoc: noi ro o duoi */ }
+    }
+    return { thanh_cong: items.length - lech.length, that_bai: lech.length || undefined, tom_tat: lech.length ? `MISA báo thành công nhưng đọc lại thấy ${lech.length} hóa đơn CHƯA đổi.` : `Đã đặt ngày hạch toán cho ${items.length} hóa đơn${docLai === items.length ? ", đọc lại thấy đúng" : `; mới đọc lại được ${docLai}`}.`, khac_biet: lech.length ? lech : undefined };
   }
   if (kind === "tao_khoa_zip") {
     if (chung) return { tom_tat: `Không tạo được khóa tải: ${chung.vi_sao}`, loi_chung: chung };
@@ -472,6 +528,8 @@ export async function explainInvoice(kind, { http, response: d, items = [], quer
   if (kind === "tai_zip" && http !== 200) return { tom_tat: "Chưa tải được: tệp chưa nén xong, hoặc khóa sai, đã tải rồi hay đã hết hạn. Nếu vừa tạo khóa thì đợi khoảng 10 giây mỗi hóa đơn rồi gọi lại; không được thì tạo khóa mới bằng MEINVOICEBOT:13." };
   return chung ? { tom_tat: `MISA báo lỗi: ${chung.vi_sao}`, loi_chung: chung } : undefined;
 }
+
+const failAll2 = (chung, cau) => ({ thanh_cong: 0, tom_tat: `${cau}: ${chung?.vi_sao ?? "MISA không trả dữ liệu"}`, loi_chung: chung || undefined });
 
 // ---- Dang nhap kem trong body ----
 // /invoiceweb/templates bat nhap tai khoan, mat khau trong body: may chu tu dien luc gui, khong nhan tu nguoi goi va khong hien ra.

@@ -618,7 +618,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   let hd = internal ? null : invoiceKind(code, m, filledSync);
   let hdItems = [], hdWarn;
   const invoicePrepare = async () => {
-    const g = await prepareInvoice(hd, { body, query }, readEndpoint);
+    const g = await prepareInvoice(hd, { body, query, path_params }, readEndpoint);
     ({ kind: hd, body, query, items: hdItems } = g);
     lead = g.tomTat.length ? g.tomTat : undefined;
     hdWarn = g.canhBao.length ? g.canhBao : undefined;
@@ -743,10 +743,10 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   // Ket qua hoa don: loi tung hoa don, trang thai sau phat hanh, tep tai ve, danh sach rut gon.
   async function invoiceResult() {
     const id = [...byId.values()].find((e) => e.product === code && String(e.method).toUpperCase() === m && segMatch(segsOf(e.path), segsOf(filledSync)))?.id;
-    const files = { put: calls.getStore().files, ten: hd?.startsWith("xem_truoc") || id === "MEINVOICE:27" ? "xem-truoc" : "hoa-don" };
+    const files = { put: calls.getStore().files, ten: hd?.startsWith("xem_truoc") || id === "MEINVOICE:27" ? "xem-truoc" : hd === "chuyen_giay" ? "ban-giay" : "hoa-don" };
     if (who() && !files.put) files.put = () => { throw new Error("máy chủ chưa bật nơi nhận tệp"); };
     out.response = openNested(out.response);
-    try { out.ket_qua = await explainInvoice(hd, { http: res.status, response: out.response, items: hdItems, query, path_params, read: readEndpoint }); } catch (e) { out.ket_qua = { tom_tat: `MISA đã trả lời nhưng không đọc được kết quả (${clean(e?.message || e, 200)}). Tra lại bằng RefID, không gửi lại.` }; }
+    try { out.ket_qua = await explainInvoice(hd, { http: res.status, response: out.response, items: hdItems, query, path_params, body, read: readEndpoint }); } catch (e) { out.ket_qua = { tom_tat: `MISA đã trả lời nhưng không đọc được kết quả (${clean(e?.message || e, 200)}). Tra lại bằng RefID, không gửi lại.` }; }
     if (!read) {
       releaseRefs(hdItems);
       if (out.ket_qua) audit.hoa_don = { tom_tat: out.ket_qua.tom_tat, da_phat_hanh: out.ket_qua.da_phat_hanh?.map((x) => [x.RefID, x.so_hoa_don, x.ma_tra_cuu].join(" ")) };

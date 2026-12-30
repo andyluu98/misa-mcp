@@ -24,7 +24,7 @@ const NAMES = `SignType InvoiceData PublishInvoiceData RefID TransactionID InvSe
  ItemType InventoryItemType SortOrder SortOrderView LineNumber ItemName Description UnitName Quantity UnitPrice AmountOC Amount DiscountAmountOC DiscountAmount AmountWithoutVATOC AmountWithoutVAT VATRateName VATRate VATAmountOC VATAmount
  MainCurrency QuantityDecimalDigits UnitPriceOCDecimalDigits UnitPriceDecimalDigits AmountOCDecimalDigits AmountDecimalDigits CoefficientDecimalDigits ExchangRateDecimalDigits
  SendEmailDatas CCEmail ReplyEmail IsInvoiceCode TypeInvoice ReceiptCode ReceiptName
- InvoiceId Accountant AccountingDate RefNo PaymentDate TotalAmountPayment TotalAmountNotPayment AmountPayment FileType LstInvID IsInbot`.split(/\s+/);
+ InvoiceId InvoiceIds Accountant PaymentPair AccountingDate RefNo PaymentDate TotalAmountPayment TotalAmountNotPayment AmountPayment FileType LstInvID IsInbot`.split(/\s+/);
 const CANON = new Map(NAMES.map((n) => [n.toLowerCase(), n]));
 export function canonKeys(v, depth = 0) {
   if (depth > 20) throw new Error("Nội dung lồng quá sâu.");
