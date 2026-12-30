@@ -5,9 +5,11 @@
 //    -> Voi danh muc: tu doc lai de xac nhan. Voi chung tu: MISA dua vao man hinh "De nghi lap chung tu ke toan",
 //       ke toan phai lap chung tu va ghi so (voucherReceipt). Khong co API doc lai.
 // 3. Dong hang hoa thieu main_quantity: ghi so duoc nhung so luong ton khong doi -> amiskt-units.js.
+// 4. Cac cho khac ma MISA nhan nhung vao so sai (dinh khoan nguoc, tien, ty gia, thue, kho, cong no) -> amiskt-rules.js.
 import { env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
 import { voucherSpec } from "./amiskt-validate.js";
 import { fillMainQuantity } from "./amiskt-units.js";
+import { fillVouchers, checkVouchers, reviewOnly, checkDictionaries } from "./amiskt-rules.js";
 
 // Duong dan duoc chuan hoa (bo dau / cuoi, khong phan biet hoa thuong) truoc khi so khop.
 const SAVE_DICT = /^\/amiskt\/v1\/save_dictionary\/*$/i;
@@ -23,6 +25,7 @@ const DICT_VERIFY = {
   5: [3, ["stock_code", "stock_id"]],
   6: [4, ["unit_name", "unit_id"]],
   7: [8, ["bank_account_number", "bank_account_id"]],
+  9: [9, ["expense_item_code", "expense_item_id"]],
   13: [10, ["project_work_code", "project_work_id"]],
 };
 const norm = (v) => String(v ?? "").trim().toLowerCase();
@@ -55,7 +58,8 @@ async function guessBranch(readDict) {
 // Tra ve { body, notes }: body da dien branch_id, org_company_code neu thieu; chung tu thi dien them so luong theo don vi chinh.
 //  - Danh muc: thieu branch_id thi doan (cho phep), ghi ro branch nao trong notes.
 //  - Chung tu: KHONG doan. Phai co AMISKT_BRANCH_ID / ASP_BRANCH_ID hoac branch_id trong tung chung tu, neu khong thi tu choi (nem loi).
-export async function prepareBody(pathname, body, readDict) {
+// who = { can, scoped }: quyen cua nguoi goi, xem amiskt-rules.js (bo trong = khong gioi han).
+export async function prepareBody(pathname, body, readDict, who) {
   const notes = [];
   if (Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON dạng { org_company_code, voucher: [...] } hoặc { org_company_code, dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
   if (!body || typeof body !== "object") return { body, notes };
@@ -90,15 +94,20 @@ export async function prepareBody(pathname, body, readDict) {
   }
   if (!isDict) {
     // Quy doi dung dau: nguoi duyet can thay truoc cac ghi chu ky thuat.
-    notes.unshift(...(await fillMainQuantity(b, readDict)));
+    const state = asp ? null : fillVouchers(b);
+    const units = await fillMainQuantity(b, readDict);
+    notes.unshift(...units, ...(asp ? reviewOnly(b) : await checkVouchers(b, state, readDict, who)));
     if (Array.isArray(items) && items.some((x) => [true, "true"].includes(x?.is_posted_finance))) notes.push("is_posted_finance = true không làm chứng từ tự ghi sổ: MISA vẫn để ở dạng đề nghị, kế toán phải lập chứng từ và ghi sổ trên AMIS.");
   }
+  if (isDict) notes.unshift(...(await checkDictionaries(b, readDict, who)));
   return { body: b, notes };
 }
 
 // ---- Chung tu da gui nam o dau ----
 // Do tren AMIS Ke toan that 30/12/2026. Loai 7: da lap va ghi so tu man hinh de nghi. Loai 13: da thay trong man hinh de nghi, chua lap thu.
 const MEASURED = { 7: "Kho > Nhập kho", 13: "Bán hàng > Bán hàng (đã thấy đề nghị ở màn hình này; bước lập và ghi sổ tương tự phiếu nhập kho)" };
+// Phan he theo nghiep vu; ten muc tren man hinh that CHUA do nen luon noi ro la chua kiem chung.
+const MODULE = { 8: "Kho", 9: "Kho", 19: "Kho", 10: "Bán hàng", 11: "Bán hàng", 12: "Bán hàng", 20: "Bán hàng", 14: "Mua hàng", 16: "Mua hàng", 17: "Mua hàng", 18: "Mua hàng", 21: "Mua hàng", 4: "Tiền mặt (Quỹ)", 5: "Tiền mặt (Quỹ)", 1: "Tiền gửi (Ngân hàng)", 3: "Tiền gửi (Ngân hàng)", 6: "Tổng hợp" };
 const SCREEN = '"Sinh chứng từ từ đề nghị lập CT kế toán"';
 // { rows: [cau chi duong theo tung loai], all: moi loai deu da do }
 function voucherPlaces(pathname, body) {
@@ -107,7 +116,7 @@ function voucherPlaces(pathname, body) {
   const measured = (t) => !asp && Object.hasOwn(MEASURED, t);
   const rows = types.map((t) => {
     const ten = voucherSpec(t)?.title || (t ? `Loại chứng từ ${t.replace(/[^\w-]/g, "").slice(0, 10)}` : "Chứng từ");
-    return measured(t) ? `${ten}: ${MEASURED[t]}` : `${ten}: danh sách chứng từ này trong phân hệ tương ứng (tương tự phiếu nhập kho, chưa kiểm chứng trên MISA thật)`;
+    return measured(t) ? `${ten}: ${MEASURED[t]}` : `${ten}: danh sách chứng từ này trong phân hệ ${MODULE[t] || "tương ứng"} (tương tự phiếu nhập kho, chưa kiểm chứng trên MISA thật)`;
   });
   return { rows, all: types.length > 0 && types.every(measured) };
 }

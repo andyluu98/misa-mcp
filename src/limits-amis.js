@@ -90,6 +90,18 @@ export function amisCall(g, { code, path, body, read, final = true, sent }) {
     body.voucher.forEach((v, i) => checkVoucher(g, v, `voucher[${i}]`, final, tra));
     return { body, refs: true, show: statusOnly, check: ({ rows }) => checkLists(g, tra, rows) };
   }
+  // Xoa de nghi: MISA khong cho biet de nghi thuoc kho nao, nen chi xoa duoc cai chinh nguoi nay da gui (so chung tu da gui, sent.js).
+  if (!read && api === "delete") {
+    onlyKeys(g, body, ["org_company_code", "voucher"]);
+    if (!Array.isArray(body.voucher) || !body.voucher.length) throw deny(g, "Lệnh xóa đề nghị cần danh sách voucher, mỗi phần tử gồm voucher_type và org_refid.");
+    const mine = new Map((sent?.() || []).map((x) => [x.id, String(x.loai)]));
+    body.voucher.forEach((v, i) => {
+      if (!isObj(v)) throw deny(g, `voucher[${i}] phải là đối tượng.`);
+      onlyKeys(g, v, ["voucher_type", "org_refid"]);
+      if (typeof v.org_refid !== "string" || mine.get(lower(v.org_refid)) !== String(v.voucher_type)) throw deny(g, `Tài khoản bị giới hạn theo kho, chi nhánh nên chỉ xóa được đề nghị do chính tài khoản này gửi qua hệ thống; voucher[${i}] không nằm trong số đó. Lệnh KHÔNG được gửi.`);
+    });
+    return { body, show: statusOnly };
+  }
   return undefined;
 }
 const SUB_DOCS = ["in_outward", "in_inward", "sa_invoice", "pu_invoice"];

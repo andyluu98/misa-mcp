@@ -101,9 +101,14 @@ NOT_CALLABLE = {
 PATH_FIXES = {
     K("ASP", "POST", "/amiskt/v1/save", "Đẩy yêu cầu sinh chứng từ Nhập kho"): "/asp/v1/save",  # mo ta: 'len MISA ASP'; cac API chung tu ASP khac deu /asp/v1/save
 }
+# Body mau cua MISA dinh khoan nguoc (phieu chi tien mat, chi tien gui ghi No tai khoan tien): doi cho hai tai khoan.
+EXAMPLE_FIXES = {
+    K("AMISKT", "POST", "/amiskt/v1/save", "Đẩy yêu cầu sinh chứng từ Chi tiền mặt"): ("1111", "131"),
+    K("AMISKT", "POST", "/amiskt/v1/save", "Đẩy yêu cầu sinh chứng từ Chi tiền gửi"): ("1121", "1111"),
+}
 # Dem so lan moi muc override duoc dung: phai dung 1 lan moi muc.
 _hits = {}
-TABLES = {"OVERRIDE_WRITE": OVERRIDE_WRITE, "OVERRIDE_READ": OVERRIDE_READ, "NOT_CALLABLE": NOT_CALLABLE, "PATH_FIXES": PATH_FIXES}
+TABLES = {"OVERRIDE_WRITE": OVERRIDE_WRITE, "OVERRIDE_READ": OVERRIDE_READ, "NOT_CALLABLE": NOT_CALLABLE, "PATH_FIXES": PATH_FIXES, "EXAMPLE_FIXES": EXAMPLE_FIXES}
 
 
 def _use(table, key):
@@ -176,6 +181,10 @@ def annotate(code, e):
         e.pop("callable", None)
         e.pop("note", None)
     add_path_params(e)
+    if key in EXAMPLE_FIXES:
+        _use("EXAMPLE_FIXES", key)
+        a, b = EXAMPLE_FIXES[key]
+        e["body_example"] = re.sub(r'("debit_account"\s*:\s*")%s("\s*,\s*"credit_account"\s*:\s*")%s"' % (a, b), r'\g<1>%s\g<2>%s"' % (b, a), e["body_example"])
     return e
 
 

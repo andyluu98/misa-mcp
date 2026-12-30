@@ -89,7 +89,7 @@ async function nextPage(c, readDict, deadline) {
     const key = norm(x?.inventory_item_id) || norm(x?.inventory_item_code);
     if (!key || c.seen.has(key)) continue;
     c.seen.add(key);
-    const rec = { id: x.inventory_item_id, code: x.inventory_item_code, type: toNum(x.inventory_item_type), unit_id: x.unit_id, unit_name: x.unit_name, unit_list: x.unit_list };
+    const rec = { id: x.inventory_item_id, code: x.inventory_item_code, name: x.inventory_item_name, type: toNum(x.inventory_item_type), unit_id: x.unit_id, unit_name: x.unit_name, unit_list: x.unit_list };
     if (!empty(rec.id)) c.byId.set(norm(rec.id), rec);
     if (!empty(rec.code)) c.byCode.set(norm(rec.code), [...(c.byCode.get(norm(rec.code)) || []), rec]);
   }
@@ -118,6 +118,14 @@ function findItem(c, d) {
   if (!same.length) return { error: `mã hàng ${show(d.inventory_item_code)} không có trong danh mục hàng hóa của MISA. Kiểm tra lại mã, hoặc tạo mặt hàng trên MISA trước.` };
   if (same.length > 1) return { error: `mã hàng ${show(d.inventory_item_code)} trùng ở ${same.length} mặt hàng. Điền inventory_item_id để chọn đúng mặt hàng.` };
   return { item: same[0] };
+}
+
+// Tra mat hang cho cac dong chung tu (dung chung ban nho dem). Dong khong tra duoc -> null. Nem loi neu khong doc duoc danh muc.
+export async function lookupItems(readDict, lines) {
+  let c = caches.get(readDict);
+  if (!c || Date.now() - c.at >= CACHE_MS) c = newCache(readDict);
+  await readUntil(c, readDict, () => lines.every((d) => (empty(d.inventory_item_id) ? c.byCode.has(norm(d.inventory_item_code)) : c.byId.has(norm(d.inventory_item_id)))));
+  return lines.map((d) => findItem(c, d).item || null);
 }
 
 // Cac don vi cua mat hang: don vi chinh (ty le 1) va unit_list (chuoi JSON hoac mang da giai ma).

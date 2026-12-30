@@ -56,6 +56,7 @@ function parseDate(v) {
   if (v instanceof Date) return v;
   if (typeof v !== "string") return null;
   // "2025-05-22 08:41:56.857" (mau trong tai lieu) -> ISO
+  if (!/^\s*\d{4}-\d{2}-\d{2}/.test(v)) return null; // "05/12/2026" bi doc thanh thang 5
   const d = new Date(v.trim().replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T"));
   return isNaN(d.getTime()) ? null : d;
 }
@@ -63,6 +64,8 @@ function parseDate(v) {
 // Kiem tra kieu mot truong theo cot "Kieu du lieu" cua tai lieu. Tra ve chuoi loi hoac null.
 function typeProblem(f, v) {
   const t = String(f.type || "").toLowerCase().replace("?", "");
+  // Tai lieu ghi nham kieu: account_object_code (phieu thu) la Guid, refno_finance (ban hang) la Long, trong khi body mau cua MISA ghi ma va so chung tu dang chu.
+  if ((/^guid/.test(t) && !/_id$/.test(f.name) && f.name !== "org_refid") || (/^long/.test(t) && /refno/.test(f.name))) return null;
   if (/^guid/.test(t)) return GUID.test(String(v)) ? null : `không phải GUID hợp lệ (${String(v).slice(0, 40)})`;
   if (/^(int|long)/.test(t)) return Number.isInteger(num(v)) ? null : `phải là số nguyên (đang là ${JSON.stringify(v)})`;
   if (/^decimal/.test(t)) return isNaN(num(v)) ? `phải là số (đang là ${JSON.stringify(v)})` : null;
@@ -112,7 +115,9 @@ function checkVoucher(v, i, out, dupRefno) {
 
   // branch_id: AMIS bo qua am tham ban ghi thieu (kiem thu 12/2026); tai lieu cung danh dau x o header.
   if (empty(v.branch_id)) out.errors.push(`${L}: thiếu branch_id. AMIS có thể bỏ qua chứng từ mà không báo lỗi (lấy bằng get_dictionary data_type = 6).`);
-  checkObject(v, hdrFields.filter((f) => f.name !== "branch_id"), L, out);
+  // Chuyen kho noi bo (2032): khong co hop dong, phuong tien, doi tuong nhu van chuyen noi bo co hoa don (2030) hay gui dai ly (2031).
+  const inner = key === "in_transfer" && num(v.reftype) === 2032;
+  checkObject(v, hdrFields.filter((f) => f.name !== "branch_id" && !(inner && /^(account_object|transport|contract)/.test(f.name))), L, out);
 
   // org_refno trung trong cung lo: AMIS xem la mot de nghi (UNCERTAIN -> canh bao)
   if (!empty(v.org_refno)) {
@@ -159,6 +164,7 @@ function checkVoucher(v, i, out, dupRefno) {
   }
 
   // Chi tiet
+  const hasItems = S.detail.some((f) => f.name === "inventory_item_code"); // thu, chi, chung tu khac khong co hang hoa o dong
   const sums = { amount: 0, amount_oc: 0, vat: 0, vat_oc: 0, disc: 0, disc_oc: 0 };
   for (let j = 0; j < details.length && !capped(out); j++) {
     const d = details[j];
@@ -168,13 +174,15 @@ function checkVoucher(v, i, out, dupRefno) {
     // sa_voucher_detail: kho bat buoc (x). Voi reftype dich vu tai lieu khong noi ro -> chi canh bao.
     const sev = (f) => {
       if (isDesc && /^(inventory_item|stock|unit|main_unit|main_quantity|main_convert|quantity|unit_price|amount|debit|credit|vat|discount)/.test(f.name)) return "skip";
+      // Khong tra duoc qua API, hoac amiskt-rules.js tu dien: thieu thi ke toan chon khi lap, khong bat nguoi goi bia ma.
+      if (f.name === "purchase_purpose_id" || f.name === "inventory_resale_type_id") return "warn";
       if (/^stock_/.test(f.name) && IS_SERVICE_REFTYPE.has(rt)) return "warn";
       if (f.required && !f.conditional && f.in_example) return "error";
       return "warn";
     };
     checkObject(d, S.detail, DL, out, { severity: sev });
     // inventory_item_id/code: "nếu is_description = false thì không được bỏ trống" (ID_PAIRS da cho phep code)
-    if (!isDesc && empty(d.inventory_item_id) && empty(d.inventory_item_code)) {
+    if (!isDesc && hasItems && empty(d.inventory_item_id) && empty(d.inventory_item_code)) {
       out.errors.push(`${DL}: is_description không phải true nhưng thiếu cả inventory_item_id lẫn inventory_item_code.`);
     }
     // vat_rate: vat_amount bat buoc khi co vat_rate; vat_rate = -3 -> other_vat_rate
@@ -246,6 +254,7 @@ function checkDictionary(item, i, out) {
   checkObject(item, entry.fields.filter((f) => f.name !== "branch_id"), L2, out, {
     severity: (f) => {
       // khoa chinh: id co the thay bang ma (vd inventory_item_id <-> inventory_item_code)
+      if (f.name === "organization_unit_id" && dt === 1 && item.is_employee !== true) return "skip"; // tai lieu: chi bat buoc voi nhan vien
       if (/_id$/.test(f.name) && !/^(branch_id|organization_unit_id)$/.test(f.name)) return "warn";
       return core(f) ? "error" : "warn";
     },

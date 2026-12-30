@@ -12,6 +12,8 @@ import { request, deepUnwrap, mask } from "./http.js";
 import * as auth from "./auth.js";
 import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore, whereToLook } from "./amiskt-guard.js";
 import { isConversion } from "./amiskt-units.js";
+import { isAmisktDelete, checkDelete, deleteReceipt } from "./amiskt-delete.js";
+import { voucherGuide } from "./amiskt-guide.js";
 import { validateAmisktWrite } from "./amiskt-validate.js";
 import { PermissionError, hidePrices, hideSalary } from "./permissions.js";
 import { summarizeWrite } from "./audit.js";
@@ -469,7 +471,7 @@ function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes
   if (arrays.reduce((a, [, v]) => a + v.length, 0) > MAX_RECORDS) throw new Error(SPLIT_MSG);
 
   // Tien: chung tu AMIS tinh tu cac dong chi tiet
-  const vouchers = body && !Array.isArray(body) && Array.isArray(body.voucher) ? body.voucher : null;
+  const vouchers = m !== "DELETE" && body && !Array.isArray(body) && Array.isArray(body.voucher) ? body.voucher : null;
   if (vouchers) {
     let lines = 0, amount = 0, vat = 0, hasDetailMoney = false;
     const decl = { total_amount: [0, 0], total_sale_amount: [0, 0], total_vat_amount: [0, 0] }; // [tong, so chung tu co khai bao]
@@ -507,6 +509,12 @@ function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes
   }
   if (validation && validation.errors?.length) warn.push(`CẢNH BÁO: kiểm tra tài liệu thấy ${validation.errors.length} lỗi (ví dụ: ${clean(validation.errors[0], 100)}).`);
   if (validation && validation.warnings?.length) warn.push(`Lưu ý: kiểm tra tài liệu có ${validation.warnings.length} cảnh báo nhẹ (ví dụ: ${clean(validation.warnings[0], 100)}).`);
+
+  // Canh bao cua lop bao ve ke toan (amiskt-rules.js) phai doc duoc tron cau, khong nam lan trong "Ghi chu".
+  const alert = (n) => n.startsWith("CẢNH BÁO: Chứng từ #");
+  warn.push(...(notes || []).filter(alert).slice(0, 4).map((n) => clean(n, 220)));
+  if ((notes || []).filter(alert).length > 4) warn.push(`CẢNH BÁO: còn ${notes.filter(alert).length - 4} cảnh báo nữa về nội dung chứng từ.`);
+  notes = notes?.filter((n) => !alert(n));
 
   // Chi tiet
   if (headers && Object.keys(headers).length) detail.push("Headers: " + Object.entries(headers).slice(0, 8).map(([k, v]) => `${clean(k, 40)}=${clean(v)}`).join("; "));
@@ -598,14 +606,16 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     }
     if (guarded && Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON { org_company_code, voucher|dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
     if (narrowed?.refs) { own = ownRefs(who().id, code, body); body = own.body; }
-    if (guarded) ({ body, notes } = await prepareBody(guardPath, body, code === "ASP" ? aspReadDict : amisktReadDict));
+    if (guarded) ({ body, notes } = await prepareBody(guardPath, body, code === "ASP" ? aspReadDict : amisktReadDict, { can: (id) => !who() || who().canSee(byId.get(id)), scoped: !!narrowed?.refs }));
     if (own) notes.push("Mã gốc chứng từ (org_refid) do hệ thống tự đặt; refid, ref_detail_id do người gọi ghi đã được bỏ.");
     const now = guarded ? permission(true) : narrowed; // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
     if (now) body = now.body; // chi nhanh cua phieu con theo chi nhanh vua dien
     await now?.check?.(checkWith(false));
     // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
-    const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
+    const removal = isAmisktDelete(code, m, filledSync) ? checkDelete(body) : null;
+    if (removal) notes.push(...removal.notes);
+    const validation = removal ? removal.validation : guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
     if (canElicit()) {
       const me = who()?.id;
       if (me && (waiting.get(me) || 0) >= MAX_WAITING) return { executed: false, error: `Đang có ${MAX_WAITING} yêu cầu ghi chờ người dùng xác nhận. Trả lời các yêu cầu đó trước rồi gửi tiếp. Lệnh KHÔNG được thực thi.` };
@@ -690,6 +700,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng." + (guarded ? whereToLook(guardPath, body) : "");
     return out;
   }
+  if (!read && isAmisktDelete(code, m, filledSync)) out.verification = deleteReceipt(body, res.status, res.data);
   if (guarded) {
     if (notes.length) out.guard_notes = notes;
     const ok = res.status === 200 && [true, "true"].includes(res.data?.Success);
@@ -785,7 +796,7 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
   const e = byId.get(id);
   if (!e) return { error: `Không có endpoint ${id}` };
   if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này${principal.limit() ? " hoặc không dùng được với tài khoản bị giới hạn theo kho, chi nhánh" : ""}.`);
-  return { ...e, kind: kindOf(e) };
+  return { ...e, ...voucherGuide(e), kind: kindOf(e) };
 }));
 
 server.tool("misa_read_endpoint", "Đọc dữ liệu: gọi một API MISA loại ĐỌC theo endpoint id. Không gọi được API ghi. Ưu tiên công cụ này khi chỉ cần xem.", {
