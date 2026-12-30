@@ -196,7 +196,7 @@ export function registerSigning(server, ctx) {
     return W.sendFlow(plan, () => gate(...T, { wesign: { tep: plan.f.ten, sha256: plan.f.sha, ten_tai_lieu: a.ten_tai_lieu, nguoi_nhan: plan.people.map((p) => p.email) } }));
   });
   tool("wesign_tao_lo", "WeSign: tạo nhiều tài liệu từ một mẫu có sẵn và gửi mời ký hàng loạt. Đây là GỬI RA NGOÀI công ty. Lấy mã mẫu bằng API WESIGN:6, tên trường bằng WESIGN:7. Dữ liệu ở tệp Excel thì đọc ra rồi truyền vào `dong`, mỗi dòng một tài liệu." + FLOW, {
-    mau: Id, ten_lo: line(200), dong: z.array(z.record(z.string().max(500))).min(1).max(50).describe('Mỗi dòng: { "Họ và tên (khách hàng)": "...", "Email (khách hàng)": "...", "#diadiem#": "..." }'), confirm_token: Token,
+    mau: Id, ten_lo: line(200), dong: z.array(z.record(z.string(), z.string().max(500))).min(1).max(50).describe('Mỗi dòng: { "Họ và tên (khách hàng)": "...", "Email (khách hàng)": "...", "#diadiem#": "..." }'), confirm_token: Token,
   }, "WESIGN", T, async ({ confirm_token, ...a }) => {
     writable();
     const plan = await W.batchPlan(a);

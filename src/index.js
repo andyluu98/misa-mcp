@@ -827,9 +827,9 @@ async function safe(fn) {
 
 const Product = z.enum(CODES).describe("Mã sản phẩm MISA: " + CODES.map((c) => `${c} (${PRODUCTS[c].name})`).join("; "));
 const Scalar = z.union([z.string(), z.number(), z.boolean()]);
-const Query = z.record(Scalar).optional().describe("Tham số truy vấn (?a=b): giá trị chuỗi/số/true-false");
-const Body = z.union([z.array(z.any()), z.record(z.any()), z.string()]).optional().describe("Body JSON (object/mảng, hoặc chuỗi JSON hợp lệ)");
-const Headers = z.record(z.string()).optional().describe("Header bổ sung nếu API yêu cầu (ví dụ TaxCode). Không được đặt Authorization, ClientID, X-MISA-AccessToken, Host, Cookie");
+const Query = z.record(z.string(), Scalar).optional().describe("Tham số truy vấn (?a=b): giá trị chuỗi/số/true-false");
+const Body = z.union([z.array(z.any()), z.record(z.string(), z.any()), z.string()]).optional().describe("Body JSON (object/mảng, hoặc chuỗi JSON hợp lệ)");
+const Headers = z.record(z.string(), z.string()).optional().describe("Header bổ sung nếu API yêu cầu (ví dụ TaxCode). Không được đặt Authorization, ClientID, X-MISA-AccessToken, Host, Cookie");
 const HeadersChecked = Headers.superRefine((h, ctx) => { try { checkHeaders(h); } catch (e) { ctx.addIssue({ code: "custom", message: e.message }); } });
 const WRITE_FLOW = "Lệnh ghi cần MISA_ALLOW_WRITE=1. Nếu client hỗ trợ elicitation, MCP tự hỏi người dùng và chỉ ghi khi họ bấm đồng ý. Nếu không: 2 bước: (1) gọi không có confirm_token => nhận bản xem trước + confirm_code; BẮT BUỘC cho người dùng xem và chờ họ đồng ý rõ ràng trong chat, (2) gọi lại đúng nội dung đó kèm confirm_token = confirm_code vừa nhận (dùng 1 lần, 10 phút). Nếu kết quả có outcome=UNKNOWN thì KHÔNG gọi lại, kiểm tra trên MISA. Chứng từ gửi vào AMIS Kế toán (/save) chỉ thành ĐỀ NGHỊ, chưa vào sổ: đọc `verification` rồi báo người dùng việc kế toán cần làm, không nói là đã ghi sổ, không gửi lại.";
 const ConfirmToken = z.string().max(200).optional().describe("Token nhận được ở bước xem trước của lệnh ghi; chỉ gửi sau khi người dùng đồng ý");
@@ -898,7 +898,7 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
 
 server.tool("misa_read_endpoint", "Đọc dữ liệu: gọi một API MISA loại ĐỌC theo endpoint id. Không gọi được API ghi. Ưu tiên công cụ này khi chỉ cần xem.", {
   id: z.string(),
-  path_params: z.record(z.string()).optional().describe("Giá trị cho {tham_so} trong đường dẫn"),
+  path_params: z.record(z.string(), z.string()).optional().describe("Giá trị cho {tham_so} trong đường dẫn"),
   query: Query,
   body: Body,
   headers: HeadersChecked,
@@ -911,7 +911,7 @@ server.tool("misa_read_endpoint", "Đọc dữ liệu: gọi một API MISA lo�
 
 server.tool("misa_call_endpoint", "Gọi một API MISA theo endpoint id. MCP tự xác thực. " + WRITE_FLOW, {
   id: z.string(),
-  path_params: z.record(z.string()).optional().describe("Giá trị cho {tham_so} trong đường dẫn"),
+  path_params: z.record(z.string(), z.string()).optional().describe("Giá trị cho {tham_so} trong đường dẫn"),
   query: Query,
   body: Body,
   headers: HeadersChecked,
@@ -927,7 +927,7 @@ server.tool("misa_call", "Gọi API MISA theo đường dẫn tự do (dùng khi
   product: Product,
   method: z.enum(["GET", "POST", "PUT", "DELETE", "PATCH"]),
   path: z.string().max(300).refine(validPath, "Đường dẫn không hợp lệ: bắt đầu bằng /, chỉ chữ/số/_-/{}.:, không có ?, #, .., khoảng trắng; tham số truy vấn dùng `query`").describe("Đường dẫn như trong tài liệu MISA, ví dụ /amiskt/v1/get_dictionary (không kèm ?query)"),
-  path_params: z.record(z.string()).optional(),
+  path_params: z.record(z.string(), z.string()).optional(),
   query: Query,
   body: Body,
   headers: HeadersChecked,

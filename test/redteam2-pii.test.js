@@ -50,8 +50,8 @@ test("RP2-4 cay lam viec: khong con ten nguoi that trong du lieu mau (receiver/s
 
 // Lich su da duoc viet lai (12/2026): chi kiem nhanh main (nhanh duoc day len repo cong khai).
 // Nhanh sao luu lich su cu chi nam tren may, khong day len.
-test("RP2-5 LICH SU git nhanh main (repo PUBLIC): khong commit nao chua email ca nhan that", { skip: !hasGit }, () => {
-  const commits = git("rev-list", "main").split(/\s+/).filter(Boolean);
+test("RP2-5 LICH SU git cua ban dang dung (repo PUBLIC): khong commit nao chua email ca nhan that", { skip: !hasGit }, () => {
+  const commits = git("rev-list", "HEAD").split(/\s+/).filter(Boolean);
   const bad = new Set();
   for (const c of commits) {
     // Bo qua test/ (du lieu gia co chu dich de thu bo an danh).
