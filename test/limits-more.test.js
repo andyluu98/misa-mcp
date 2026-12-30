@@ -16,7 +16,7 @@ const gh = (x) => ({ san_pham: "AMISKT", kho: [A, B], ...x }), cn = { chi_nhanh:
 const join = async (vai_tro, x) => { const u = S.add(vai_tro); if (x) S.store.setLimit(u.id, x); return { ...u, ...(await S.connect(u.code)) }; };
 const save = (c, voucher, more) => c.call("misa_call_endpoint", { id: "AMISKT:40", body: { voucher: [voucher].flat() }, ...more });
 const send = async (c, v) => { const p = await save(c, v); assert.equal(p.needs_confirmation, true, JSON.stringify(p)); const r = await save(c, v, { confirm_token: p.confirm_code }); assert.equal(r.http_status, 200, JSON.stringify(r)); return r.org_refid; };
-const line = (k, x) => ({ inventory_item_code: "VT1", quantity: 1, stock_code: k.ma, ...x });
+const line = (k, x) => ({ inventory_item_code: "VT1", quantity: 1, unit_name: "Kg", stock_code: k.ma, ...x });
 const nhap = (x) => ({ voucher_type: 7, detail: [line(A)], ...x });
 async function denied(c, v, re) { const n = S.stub.hits.length, r = await save(c, v); assert.equal(r.denied, true, JSON.stringify([v, r]).slice(0, 700)); if (re) assert.match(r.error, re); assert.equal(S.stub.hits.length, n); }
 
@@ -56,10 +56,10 @@ test("khong ghi duoc so chung tu da gui thi khong gui", async () => {
 test("co chi nhanh: lap duoc chung tu mua, ban, thu, chi trong pham vi; phieu mau cua MISA dung duoc khi doi sang kho, chi nhanh duoc giao", async () => {
   const c = await join("ke-toan-vien", gh(cn)), cat = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8")).products.AMISKT.endpoints;
   const LINK = /^(inv_refid|in_outward_refid)$/;
-  const own = (o) => { for (const k of Object.keys(o)) { if (/stock_code$/.test(k)) o[k] = A.ma; else if (/stock_id$/.test(k)) o[k] = A.id; else if (k === "branch_id") o[k] = CN1.id; else if (/^organization_unit/.test(k) || LINK.test(k)) delete o[k]; else if (o[k] && typeof o[k] === "object") [o[k]].flat().forEach(own); } return o; };
+  const own = (o) => { for (const k of Object.keys(o)) { if (/stock_code$/.test(k)) o[k] = A.ma; else if (/stock_id$/.test(k)) o[k] = A.id; else if (k === "branch_id") o[k] = CN1.id; else if (/^organization_unit|^main_(quantity|unit_id|unit_name|convert_rate)$|^(inventory_item_id|unit_id)$/.test(k) || LINK.test(k)) delete o[k]; else if (k === "inventory_item_code") o[k] = "VT1"; else if (k === "unit_name") o[k] = "Kg"; else if (o[k] && typeof o[k] === "object") [o[k]].flat().forEach(own); } return o; };
   const qua = [];
   for (const e of cat.filter((x) => /\/save$/.test(x.path))) { const v = own(JSON.parse(e.body_example).voucher[0]);
-    if (![9, 17].includes(+v.voucher_type)) for (const d of v.detail) if (Object.keys(d).some((k) => /^inventory_item_|quantity/.test(k))) d.stock_code ??= A.ma; // mau don mua, don dat hang khong ghi kho
+    if (![9, 17].includes(+v.voucher_type)) for (const d of v.detail) if (Object.keys(d).some((k) => /^inventory_item_|quantity/.test(k))) { d.stock_code ??= A.ma; d.unit_name ??= "Kg"; } // mau don mua, don dat hang khong ghi kho
     const r = await save(c, v); if (r.needs_confirmation) qua.push(v.voucher_type); else if (![10, 19].includes(+v.voucher_type)) assert.fail(`${e.id} ${r.error}`); }
   assert.deepEqual(qua.map(Number).sort((a, b) => a - b), [1, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 20, 21]);
   const [id] = await send(c, { voucher_type: 13, reftype: 3530, detail: [line(A)], in_outward: { refid: "x", reftype: 2020 }, sa_invoice: { branch_id: CN1.id } });
@@ -111,7 +111,7 @@ test("MISA chua tra ket qua nao: noi dung la khong phai loi, va liet ke chung tu
   await c.close(); await d.close();
 });
 test("truong don vi tinh chinh (main_*) he thong hoac nguoi goi dien deu duoc chap nhan o chung tu cua nguoi bi gioi han", async () => {
-  const c = await join("ke-toan-vien", gh(cn)), main = { main_quantity: 1, main_convert_rate: 1, exchange_rate_operator: "*", main_unit_id: g(60), main_unit_name: "Cái", unit_id: g(60), unit_name: "Cái" };
+  const c = await join("ke-toan-vien", gh(cn)), main = { main_quantity: 1, main_convert_rate: 1, exchange_rate_operator: "*", main_unit_id: g(80), main_unit_name: "Kg", unit_id: g(80), unit_name: "Kg" };
   for (const v of [nhap({ detail: [line(A, main)] }), { voucher_type: 8, detail: [line(A, main)] }, { voucher_type: 9, detail: [{ inventory_item_code: "VT1", from_stock_code: A.ma, to_stock_code: B.ma, ...main }] }, { voucher_type: 19, stock_code: A.ma, detail: [line(A, main)] }, { voucher_type: 13, detail: [line(A, main)] }, { voucher_type: 18, detail: [line(A, main)] }]) assert.equal((await save(c, v)).needs_confirmation, true, String(v.voucher_type));
   await c.close();
 });
