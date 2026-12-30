@@ -167,6 +167,24 @@ sudo misa-quan-ly thu-quyen nv003
 
 Quyền thêm luôn có hạn, tối đa 366 ngày, tự hết vào cuối ngày cuối cùng và mất ngay khi đổi vai trò. Quyền phát hành hóa đơn, ký số, gửi tài liệu ký và mọi quyền xóa cần thêm `--xac-nhan`. Hệ thống chỉ có quyền thêm, không có quyền bớt cho riêng một người: khi cần bớt, tạo vai trò mới bằng `them-vai-tro ... --bot-ghi` rồi chuyển người đó sang.
 
+### Giới hạn theo kho và chi nhánh
+
+```bash
+sudo misa-quan-ly kho
+sudo misa-quan-ly gioi-han nv001 --kho KHO_A,KHO_B --chi-nhanh CN1
+sudo misa-quan-ly bo-gioi-han nv001 --xac-nhan
+```
+
+`kho` liệt kê mã kho và mã chi nhánh lấy từ MISA. Giới hạn được đặt cho từng nhân viên và chỉ thu hẹp quyền của vai trò. Người bị giới hạn chỉ được:
+
+- Tra cứu hàng hóa, đơn vị tính, tài khoản kế toán, tồn kho của các kho được giao.
+- Lập phiếu nhập, xuất, chuyển, kiểm kê trong các kho được giao; mọi dòng phải ghi rõ kho, phiếu chuyển phải có cả kho xuất và kho nhập thuộc phạm vi.
+- Tra cứu công nợ của chi nhánh được giao, khi vai trò có quyền xem công nợ và đã đặt `--chi-nhanh`.
+
+Các chức năng khác bị chặn vì dữ liệu của MISA không tách được theo kho. Máy chủ ép kho vào lệnh gửi tới MISA, sau đó kiểm tra lại từng dòng trả về; dòng không xác định được kho thì không hiển thị.
+
+Đối với nhân viên mới, đặt giới hạn trước khi bàn giao mã cá nhân. Mở rộng hoặc bỏ giới hạn cần `--xac-nhan`. Khi đổi vai trò, giới hạn được giữ nguyên. Khi đổi mã kho trên MISA, chạy lại lệnh `gioi-han` cho những người được giao kho đó; trong lúc chưa cập nhật, hệ thống không cho người đó lập phiếu. Trước khi quay về phiên bản phần mềm chưa có chức năng này, phải khóa các tài khoản đang bị giới hạn vì phiên bản cũ không đọc được giới hạn.
+
 ### Tra cứu
 
 ```bash
@@ -182,7 +200,7 @@ Khi cấp quyền và khi chạy `kiem-tra`, hệ thống cảnh báo trường 
 
 ### Giới hạn cần biết
 
-- Quyền chia theo loại nghiệp vụ, chưa chia theo từng kho, chi nhánh hoặc người phụ trách: thủ kho của kho A vẫn xem được tồn kho của kho B, nhân viên kinh doanh xem được toàn bộ khách hàng trên CRM.
+- Giới hạn theo kho, chi nhánh áp dụng cho dữ liệu kho và công nợ. Dữ liệu trên CRM chưa chia theo người phụ trách: nhân viên kinh doanh xem được toàn bộ khách hàng trên CRM.
 - MISA không có API đọc lại chứng từ đã ghi, nên không thể cấp quyền "xem chứng từ".
 - Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 8.
 - Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh. Hóa đơn điện tử meInvoice không thuộc phạm vi ẩn giá; tệp hóa đơn đầu vào (PDF, ZIP) bị chặn tải với vai trò ẩn giá.
@@ -200,6 +218,8 @@ Công tắc ghi áp dụng cho toàn công ty. Thực hiện lần lượt, ngo�
 5. Triển khai lần lượt cho từng bộ phận. Thủ kho lập phiếu cần mã đối tượng, tài khoản và kết quả xử lý:
    `sudo misa-quan-ly sua-vai-tro thu-kho --them-xem doi_tuong,tai_khoan,ket_qua_ghi --xac-nhan`.
    Phiếu kiểm kê yêu cầu giá trị sổ sách nên giao cho kế toán.
+
+Kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử: danh mục tạo qua API xuất hiện trong phần mềm sau khoảng một phút; phiếu nhập kho gửi qua API được MISA xác nhận đã nhận nhưng chưa thấy trong danh sách chứng từ. Vì vậy bước 4 là bắt buộc: chỉ triển khai cho nhân viên khi chứng từ thử đã xuất hiện trên AMIS Kế toán.
 
 Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
 
