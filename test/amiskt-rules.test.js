@@ -1,0 +1,208 @@
+// Loi im lang cua 19 loai chung tu va danh muc (amiskt-rules.js), body mau trong huong dan (amiskt-guide.js), lenh xoa de nghi (amiskt-delete.js). Khong goi MISA that.
+import "./no-network.js";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+process.env.MISA_ENV_FILE = path.join(os.tmpdir(), "misa-mcp-test-no-such.env");
+const BR = process.env.AMISKT_BRANCH_ID = process.env.ASP_BRANCH_ID = "11111111-1111-4111-8111-111111111111";
+const { prepareBody, voucherReceipt } = await import("../src/amiskt-guard.js");
+const { validateAmisktWrite } = await import("../src/amiskt-validate.js");
+const { voucherGuide, voucherExample } = await import("../src/amiskt-guide.js");
+const { TYPES, PURPOSES } = await import("../src/amiskt-rules.js");
+const { checkDelete, deleteReceipt } = await import("../src/amiskt-delete.js");
+
+const SAVE = "/amiskt/v1/save", DICT = "/amiskt/v1/save_dictionary", U = "33333333-3333-4333-8333-33333333333";
+const items = [["SP", 0], ["DV", 2]].map(([k, t]) => ({ inventory_item_id: `id-${k}`, inventory_item_code: k, inventory_item_name: `Tên ${k}`, inventory_item_type: t, unit_id: `${U}1`, unit_name: "Cái", unit_list: JSON.stringify([{ unit_id: `${U}2`, unit_name: "Thùng", exchange_rate_operator: "*", convert_rate: 12 }]) }));
+const DATA = {
+  1: [["KH1", { is_customer: true }], ["NCC1", { is_vendor: true }], ["CU", { is_customer: true, is_vendor: true, inactive: true }]].map(([k, x]) => ({ account_object_id: `dt-${k}`, account_object_code: k, account_object_name: `Tên ${k}`, ...x })),
+  2: items,
+  3: [["K1", BR], ["K2", "khac"]].map(([k, b]) => ({ stock_id: `kho-${k}`, stock_code: k, stock_name: `Kho ${k}`, branch_id: b })),
+  5: ["111", "1111", "1112", "112", "1121", "131", "133", "1331", "154", "156", "331", "333", "3331", "33311", "511", "5111", "632", "642", "6422", "711"].map((n, _, l) => ({ account_id: `tk-${n}`, account_number: n, parent_id: l.filter((p) => p !== n && n.startsWith(p)).sort((a, b) => b.length - a.length).map((p) => `tk-${p}`)[0] })),
+  8: [{ bank_account_id: "nh-1", bank_account_number: "001" }],
+};
+const dict = (data = DATA) => { const f = async (t, take, skip) => { f.reads.push(t); return (data[t] || []).slice(skip, skip + take); }; f.reads = []; return f; };
+const REF = "66666666-6666-4666-8666-666666666666";
+const fill = (type) => JSON.parse(JSON.stringify(voucherExample(type)).replace("<UUID mới>", REF).replaceAll("<mã hàng>", "SP").replaceAll("<mã dịch vụ>", "DV").replaceAll("<đơn vị tính>", "Cái").replaceAll("<mã kho xuất>", "K1").replaceAll("<mã kho nhập>", "K2").replaceAll("<mã kho>", "K1")
+  .replaceAll("<mã khách hàng>", "KH1").replaceAll("<mã nhà cung cấp>", "NCC1").replaceAll("<mã đối tượng>", "NCC1").replaceAll("<số tài khoản của công ty>", "001"));
+// Mau dung cua loai `type`, sua dau phieu bang h, dong chi tiet bang d (gia tri undefined = bo truong).
+const make = (type, h = {}, d = {}) => { const b = fill(type), v = b.voucher[0]; Object.assign(v, h); if (!h.detail) v.detail = [d].flat().map((x) => ({ ...v.detail[0], ...x })); return JSON.parse(JSON.stringify(b)); };
+const run = async (body, rd = dict(), who) => { const r = await prepareBody(SAVE, body, rd, who); return { v: r.body.voucher[0], d: r.body.voucher[0].detail, notes: r.notes.join("\n"), body: r.body }; };
+const no = (body, re, rd, who) => assert.rejects(prepareBody(SAVE, body, rd || dict(), who), (e) => { assert.match(e.message, /KHÔNG được gửi/); assert.match(e.message, re); return true; });
+const ALL = [...TYPES.keys()];
+
+test("huong dan: du 19 loai; body mau chay duoc ngay, khong loi, khong canh bao sai; mau thay cho mau cua MISA", async () => {
+  assert.equal(ALL.length, 19);
+  const eps = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8")).products.AMISKT.endpoints.map((e) => ({ ...e, product: "AMISKT" }));
+  const seen = new Set();
+  for (const e of eps) {
+    const g = voucherGuide(e);
+    if (e.path !== SAVE) { assert.equal(g, null, e.id); continue; }
+    const type = String(JSON.parse(g.body_example).voucher[0].voucher_type);
+    assert.equal(type, String(JSON.parse(e.body_example).voucher[0].voucher_type), e.id);
+    seen.add(type);
+    assert.ok(JSON.stringify(g).length < 6000, `${e.id} huong dan qua dai`);
+    const { body, notes } = await run(fill(type)), r = validateAmisktWrite(SAVE, body);
+    assert.deepEqual(r.errors, [], `${e.id} ${r.errors[0]}`);
+    // Con lai chi la canh bao co chu y: khong co chung tu goc, kiem ke khong tu sua ton.
+    for (const l of notes.split("\n").filter((x) => /CẢNH BÁO/.test(x))) assert.match(l, /không gắn với chứng từ gốc|phiếu kiểm kê không tự sửa|thuộc chi nhánh khác/, `${e.id} ${l}`);
+  }
+  assert.deepEqual([...seen].sort(), [...ALL].sort());
+  assert.equal(voucherGuide({ product: "ASP", path: "/asp/v1/save" }), null);
+});
+test("tu dien: ty gia, ngay, dinh dang tien, thue, tong, ten, doi tuong cua dong, nhom hang mua vao", async () => {
+  const { v, d } = await run(make(18, { posted_date: undefined, exchange_rate: undefined }, { quantity: 3, unit_price: 1000, amount: undefined, amount_oc: undefined, vat_amount: undefined, vat_amount_oc: undefined, discount_rate: 10 }));
+  assert.equal(v.exchange_rate, 1); assert.equal(v.posted_date, v.refdate);
+  assert.deepEqual([d[0].amount_oc, d[0].amount, d[0].discount_amount, d[0].vat_amount, d[0].inward_amount], [3000, 3000, 300, 270, 2700]);
+  assert.deepEqual([v.total_sale_amount, v.total_discount_amount, v.total_vat_amount, v.total_amount], [3000, 300, 270, 2970]);
+  assert.deepEqual([d[0].inventory_item_name, d[0].inventory_item_type, d[0].stock_name, d[0].main_quantity, d[0].account_object_code], ["Tên SP", 0, "Kho K1", 3, "NCC1"]);
+  assert.equal(d[0].purchase_purpose_id, PURPOSES[1][0]);
+  // Id mau da an danh trong tai lieu cua repo phai doi thanh hang so that cua MISA.
+  const sample = /"purchase_purpose_id":\s*"([\w-]{36})"/.exec(TYPES.get("17").detail.get("purchase_purpose_id").desc)[1];
+  assert.equal((await run(make(17, {}, { purchase_purpose_id: sample, purchase_purpose_code: undefined }))).d[0].purchase_purpose_id, PURPOSES[1][0]);
+  await no(make(17, {}, { purchase_purpose_code: "9" }), /purchase_purpose_code/);
+  const c = await run(make(4, { total_amount: undefined }, [{ amount: undefined }, { amount: 7, amount_oc: undefined }]));
+  assert.deepEqual([c.v.reftype, c.v.total_amount, c.v.total_amount_oc, c.d[0].amount, c.d[1].amount_oc], [1020, 500007, 500007, 500000, 7]);
+  // Ghi chu khong neu gia: vai tro an gia cung doc.
+  assert.ok(!/3000|2970/.test((await run(make(18, {}, { quantity: 3, unit_price: 990, amount: undefined, amount_oc: undefined }))).notes));
+});
+test("ngoai te: thieu ty gia thi chan; co ty gia thi tu quy doi; quy doi sai thi chan; VND voi ty gia khac 1 thi canh bao", async () => {
+  await no(make(5, { currency_id: "USD", exchange_rate: undefined }), /USD chưa ghi tỷ giá/);
+  const { d, v } = await run(make(5, { currency_id: "USD", exchange_rate: 25000 }, { amount_oc: 10.5, amount: undefined, debit_account: "1112" }));
+  assert.equal(d[0].amount, 262500); assert.deepEqual([v.total_amount_oc, v.total_amount], [10.5, 262500]);
+  await no(make(5, { currency_id: "USD", exchange_rate: 25000 }, { amount_oc: 10, amount: 10, debit_account: "1112" }), /amount không bằng amount_oc nhân tỷ giá/);
+  await no(make(5, { exchange_rate: 0 }), /phải lớn hơn 0/);
+  assert.match((await run(make(5, { exchange_rate: 25000 }, { amount: undefined }))).notes, /loại tiền VND nhưng tỷ giá là 25000/);
+});
+test("so va ngay viet kieu Viet Nam: chan thay vi hieu nham", async () => {
+  await no(make(4, {}, { amount_oc: "500.000", amount: "500.000" }), /không rõ là 500000 hay 500/);
+  await no(make(4, {}, { amount: "1.500.000" }), /không phải là số/);
+  await no(make(13, {}, { unit_price: "1,5" }), /không phải là số/);
+  await no(make(4, { posted_date: "05/12/2026" }), /năm-tháng-ngày/);
+  await no(make(13, { in_outward: { refdate: "5-12-2026" } }), /in_outward: refdate/);
+  for (const amount of ["500000", "500000.0000", ".0000"]) await run(make(4, {}, { amount_oc: amount, amount }));
+  assert.match(validateAmisktWrite(SAVE, make(4, { posted_date: "05/12/2026" })).errors.join(), /không đọc được thành ngày/);
+});
+test("thu, chi: nguoc ben tai khoan tien, ly do cua loai khac, khong co so tien thi chan", async () => {
+  await no(make(4, {}, { debit_account: "1111", credit_account: "131" }), /Chi tiền mặt phải ghi Có tài khoản 111x.*ngược chiều: tiền sẽ tăng thay vì giảm/);
+  await no(make(5, {}, { debit_account: "331", credit_account: "1111" }), /Thu tiền mặt phải ghi Nợ.*tiền sẽ giảm thay vì tăng/);
+  await no(make(3, {}, { credit_account: "1111" }), /phải ghi Có tài khoản 112x/);
+  await no(make(1, {}, { debit_account: "1111" }), /phải ghi Nợ tài khoản 112x/);
+  await no(make(4, { reason_type_id: 44 }), /reason_type_id = 44.*24 trả tiền nhà cung cấp/);
+  await no(make(4, {}, { amount: undefined, amount_oc: undefined }), /MISA hiểu là 0 đồng/);
+  assert.match((await run(make(3, { bank_account_number: undefined }))).notes, /chưa ghi tài khoản ngân hàng/);
+});
+test("mua, ban: nguoc ben cong no va reftype trai voi tai khoan thi chan", async () => {
+  await no(make(13, {}, { debit_account: "5111", credit_account: "131" }), /Chứng từ bán hàng phải ghi Nợ.*Công nợ sẽ thay đổi sai chiều/);
+  for (const t of [12, 10]) await no(make(t, {}, { debit_account: "131", credit_account: "5111" }), /sai chiều/);
+  for (const t of [14, 16]) await no(make(t, {}, { debit_account: "156", credit_account: "331" }), /sai chiều/);
+  for (const t of [17, 18]) await no(make(t, {}, { debit_account: "331", credit_account: "156" }), /sai chiều/);
+  await no(make(13, {}, { debit_account: "1111" }), /reftype 3530.*chưa thu tiền.*Dùng tài khoản công nợ/);
+  await no(make(13, { reftype: 3531 }), /tài khoản 111x/); await no(make(18, { reftype: 309 }), /tài khoản 112x/);
+  await run(make(13, { reftype: 3531 }, { debit_account: "1111" })); await run(make(18, { reftype: 310 }, { credit_account: "1121" }));
+  await no(make(13, { reftype: 302 }), /reftype = 302 không thuộc Chứng từ bán hàng/);
+});
+test("kho: nguoc ben tai khoan kho, thieu so luong thi chan; thieu kho, khong gia, cung kho thi canh bao", async () => {
+  await no(make(7, {}, { debit_account: "632", credit_account: "156" }), /Nhập kho phải ghi Nợ tài khoản hàng tồn kho/);
+  await no(make(8, {}, { debit_account: "156", credit_account: "632" }), /Xuất kho phải ghi Có/);
+  for (const t of [7, 8, 9, 13, 16, 18]) await no(make(t, {}, { quantity: undefined }), /chưa ghi số lượng/);
+  await no(make(9, {}, { to_stock_code: undefined }), /chưa ghi to_stock_code/);
+  assert.match((await run(make(9, {}, { to_stock_code: "K1" }))).notes, /cùng một kho/);
+  for (const t of [7, 8, 13, 16, 18]) assert.match((await run(make(t, {}, { stock_code: undefined }))).notes, /chưa ghi kho/, String(t));
+  assert.match((await run(make(7, {}, { unit_price_finance: undefined, amount_finance: undefined, amount_finance_oc: undefined }))).notes, /thành tiền bằng 0.*kéo thấp giá xuất kho/);
+  assert.ok(!/thành tiền bằng 0/.test((await run(make(8))).notes), "xuat kho khong can gia");
+  // Dieu chinh gia tri: khong co so luong la dung
+  await run(make(7, { reftype: 2016 }, { quantity: undefined, amount_finance: 5000, amount_finance_oc: 5000 }));
+});
+test("ban, tra lai: phieu xuat, phieu nhap kem theo duoc tao; tat co thi noi ro ton kho khong doi", async () => {
+  const b = (await run(make(13))).v; assert.deepEqual([b.in_outward.reftype, b.in_outward.branch_id, b.in_outward.account_object_code], [2020, BR, "KH1"]);
+  const t = (await run(make(12))).v; assert.deepEqual([t.in_inward.reftype, t.in_inward.unit_price_method, t.in_inward.is_return_with_inward, t.pu_invoice.reftype], [2013, 1, true, 3403]);
+  assert.match((await run(make(13, { is_sale_with_outward: false }))).notes, /tồn kho KHÔNG thay đổi/);
+  assert.match((await run(make(12, { is_return_with_inward: false }))).notes, /tồn kho KHÔNG thay đổi/);
+  assert.match((await run(make(18, { reftype: 312 }))).notes, /reftype không qua kho nên tồn kho KHÔNG/);
+  assert.ok(!/KHÔNG thay đổi/.test((await run(make(13, { is_sale_with_outward: false, reftype: 3570 }, { inventory_item_code: "DV", stock_code: undefined }))).notes));
+  assert.match((await run(make(12, { in_inward: undefined }, { cost_amount_finance: undefined }))).notes, /giá trị nhập lại có thể bằng 0/);
+  assert.match((await run(make(17, {}, { inventory_item_code: "SP" }))).notes, /SP là hàng hóa, chứng từ mua dịch vụ không làm tăng tồn kho/);
+});
+test("kiem ke: chenh lech, cach xu ly, don vi", async () => {
+  const { d, v } = await run(make(19)); assert.deepEqual([d[0].diff_quantity, d[0].diff_amount, d[0].unit_name, v.reftype], [-1, -1000, "Cái", 2060]);
+  await no(make(19, {}, { diff_quantity: 1 }), /diff_quantity phải bằng quantity_audit trừ/);
+  await no(make(19, {}, { execute_action: 1 }), /thiếu so với sổ thì execute_action phải là 2/);
+  await no(make(19, {}, { unit_name: "Thùng" }), /kiểm kê phải ghi theo đơn vị chính "Cái"/);
+  assert.match((await run(make(19, {}, { quantity_on_book: undefined }))).notes, /chưa ghi quantity_on_book.*AMISKT:44/);
+  assert.match((await run(make(19, { stock_code: undefined }))).notes, /tất cả kho/);
+  assert.match((await run(make(19, {}, { execute_action: 0 }))).notes, /execute_action chưa ghi cách xử lý/);
+});
+test("thue, tong tien, doi tuong: canh bao dung cho", async () => {
+  assert.match((await run(make(13, {}, { vat_account: undefined }))).notes, /thiếu vat_account.*33311/);
+  assert.match((await run(make(13, {}, { vat_amount: 0, vat_amount_oc: 0 }))).notes, /tiền thuế không khớp thuế suất 10%/);
+  await no(make(13, {}, { vat_rate: 0.1 }), /ghi theo phần trăm/);
+  assert.match((await run(make(13, { total_amount: 5 }))).notes, /total_amount \(tổng tiền\) ở đầu phiếu không bằng/);
+  assert.match((await run(make(13, {}, { quantity: 10 }))).notes, /không bằng số lượng nhân đơn giá/);
+  assert.match((await run(make(5, { account_object_code: undefined }))).notes, /Công nợ sẽ không thuộc về ai/);
+  assert.match((await run(make(6, {}, { credit_account: undefined }))).notes, /chưa ghi credit_account/);
+  assert.match((await run(make(6, {}, { debit_account: "331", credit_account: "131" }))).notes, /cả hai bên đều là công nợ/);
+  assert.match((await run(make(13, { account_object_code: "NCC1" }))).notes, /NCC1 chưa được đánh dấu là khách hàng/);
+  assert.match((await run(make(13, { account_object_code: "CU" }))).notes, /CU đã ngừng theo dõi/);
+  assert.match((await run(make(13, { account_object_name: "Người khác" }))).notes, /tên đã ghi "Người khác" khác tên trên MISA của mã KH1/);
+});
+test("doi chieu danh muc: tai khoan khong co, tai khoan tong hop, doi tuong, kho, ngan hang, tinh chat hang sai thi chan", async () => {
+  await no(make(4, {}, { credit_account: "111" }), /111 là tài khoản tổng hợp.*1111, 1112/);
+  await no(make(17, {}, { debit_account: "641" }), /641 không có trong hệ thống tài khoản/);
+  await no(make(13, { account_object_code: "LA" }), /account_object LA không có trong danh mục đối tượng/);
+  await no(make(13, { account_object_id: "dt-CU" }), /chỉ hai đối tượng khác nhau/);
+  await no(make(7, {}, { stock_code: "LA" }), /stock LA không có trong danh mục kho/);
+  await no(make(7, {}, { stock_id: "kho-K2" }), /stock_id là của kho K2/);
+  await no(make(3, { bank_account_number: "999" }), /999 không có trong danh mục tài khoản ngân hàng/);
+  await no(make(13, {}, { inventory_item_type: 2 }), /trên MISA SP là hàng hóa có quản lý tồn/);
+  assert.match((await run(make(7, {}, { stock_code: "K2" }))).notes, /K2 thuộc chi nhánh khác/);
+  // Danh muc tao kem trong cung lenh thi chua co tren MISA
+  const b = make(13, { account_object_code: "MOI" }); b.dictionary = [{ dictionary_type: 1, account_object_code: "MOI" }]; await run(b);
+});
+test("khong doc duoc danh muc, danh muc trong: canh bao chua doi chieu, khong ket luan ma sai; danh muc duoc nho dem", async () => {
+  const part = (x) => dict({ ...DATA, ...x });
+  assert.match((await run(make(4), part({ 5: [], 1: [] }))).notes, /Chưa đối chiếu được.*hệ thống tài khoản, đối tượng/);
+  const bad = async (t, ...a) => { if (t === 5) throw new Error("BIMAT"); return dict()(t, ...a); };
+  const { notes } = await run(make(4), bad); assert.match(notes, /Chưa đối chiếu được/); assert.ok(!/BIMAT/.test(notes));
+  const rd = dict(); await run(make(13), rd); const n = rd.reads.length; await run(make(13), rd); assert.equal(rd.reads.length, n);
+  // Ma vua tao tren MISA sau lan doc truoc: doc lai mot lan, khong bao sai
+  const live = { ...DATA, 1: [...DATA[1]] }, r2 = dict(live); await run(make(13), r2); live[1].push({ account_object_code: "MOI", account_object_id: "m", is_customer: true }); await run(make(13, { account_object_code: "MOI" }), r2);
+});
+test("nguoi khong duoc xem danh muc doi tuong, tai khoan: loi va noi dung khong lo ten, ma khac", async () => {
+  const who = { can: () => false }, r = await run(make(13, { account_object_name: "Người khác" }), dict(), who);
+  assert.ok(!/Tên KH1/.test(JSON.stringify(r))); assert.match(r.notes, /khác tên trên MISA của mã KH1/);
+  assert.equal((await run(make(13), dict(), who)).v.account_object_name, undefined);
+  for (const [b, lo] of [[make(13, { account_object_id: "dt-CU" }), /CU/], [make(4, {}, { credit_account: "111" }), /1112/]]) await assert.rejects(prepareBody(SAVE, b, dict(), who), (e) => !lo.test(e.message));
+  const rd = dict(); await run(make(3, { bank_account_number: "999" }), rd, { scoped: true }); assert.ok(!rd.reads.includes(8) && !rd.reads.includes(3), "gioi han theo kho da co buoc doi chieu rieng");
+});
+test("ASP: khong sua, khong chan them, chi canh bao", async () => {
+  const { body, notes } = await prepareBody("/asp/v1/save", make(4, {}, { debit_account: "1111", credit_account: "131" }), dict());
+  assert.match(notes.join("\n"), /CẢNH BÁO: Chứng từ #1: Chi tiền mặt phải ghi Có/); assert.equal(body.voucher[0].exchange_rate, undefined); assert.equal(body.voucher[0].reftype, undefined);
+});
+test("danh muc: don vi quy doi sai, nhan vien thieu phong ban, tai khoan la thi chan; tao o trang thai ngung theo doi thi canh bao", async () => {
+  const go = (x) => prepareBody(DICT, { dictionary: [{ branch_id: BR, ...x }] }, dict()), bad = (x, re) => assert.rejects(go(x), (e) => { assert.match(e.message, /KHÔNG được gửi: nội dung danh mục/); assert.match(e.message, re); return true; });
+  const hang = { dictionary_type: 3, inventory_item_code: "A", inventory_item_type: 0, unit_name: "Cái" };
+  await bad({ ...hang, unit_list: JSON.stringify([{ unit_name: "Thùng", convert_rate: 12 }]) }, /exchange_rate_operator phải là/);
+  await bad({ ...hang, unit_list: [{ unit_name: "Thùng", exchange_rate_operator: "*", convert_rate: 0 }] }, /convert_rate phải lớn hơn 0/);
+  await bad({ ...hang, unit_list: "{hong" }, /dạng JSON/); await bad({ ...hang, inventory_account: "1561" }, /1561 không có/); await bad({ dictionary_type: 5, stock_code: "K", inventory_account: "111" }, /tổng hợp/);
+  await bad({ dictionary_type: 1, account_object_code: "NV", is_employee: true }, /organization_unit_id/);
+  await go({ ...hang, inventory_account: "156", unit_list: [{ unit_name: "Thùng", exchange_rate_operator: "*", convert_rate: 12 }] });
+  assert.match((await go({ dictionary_type: 6, unit_name: "Cái", inactive: true })).notes.join(), /ngừng theo dõi/);
+  assert.match((await go({ dictionary_type: 1, account_object_code: "X" })).notes.join(), /is_customer, is_vendor, is_employee/);
+  assert.match((await go({ ...hang, unit_name: undefined })).notes.join(), /chưa có đơn vị tính chính/);
+});
+test("sau khi gui: chi dung phan he, loai chua do thi noi ro", () => {
+  const say = (t) => voucherReceipt(SAVE, { voucher: [{ voucher_type: t }] }).viec_ke_toan_can_lam[0];
+  for (const [l, re] of [[[8, 9, 19], /phân hệ Kho /], [[10, 11, 12, 20], /phân hệ Bán hàng/], [[14, 16, 17, 18, 21], /phân hệ Mua hàng/], [[4, 5], /phân hệ Tiền mặt/], [[1, 3], /phân hệ Tiền gửi/], [[6], /phân hệ Tổng hợp/]]) for (const t of l) { assert.match(say(t), re, String(t)); assert.match(say(t), /chưa kiểm chứng trên MISA thật/); }
+});
+test("xoa de nghi: kiem tham so, noi ro ket qua", () => {
+  const del = (...voucher) => ({ org_company_code: "x", voucher }), ok = { voucher_type: 7, org_refid: REF };
+  const r = checkDelete(del(ok)); assert.deepEqual(r.validation, { ok: true }); assert.match(r.notes[0], /^XÓA 1 đề nghị lập chứng từ: 1 Nhập kho/);
+  for (const [v, re] of [[{ ...ok, org_refid: "PN001" }, /không phải số chứng từ/], [{ ...ok, voucher_type: 99 }, /không phải loại chứng từ/], [{ ...ok, org_refno: "PN" }, /trường org_refno không dùng/], ["x", /phải là đối tượng/]]) assert.throws(() => checkDelete(del(v)), re);
+  assert.throws(() => checkDelete(del(ok, { ...ok, org_refid: REF.toUpperCase() })), /lặp lại/);
+  assert.equal(checkDelete({ id: 1 }).validation.ok, false);
+  const s = deleteReceipt(del(ok), 200, { Success: true }); assert.equal(s.da_xoa, "misa_da_nhan_lenh"); assert.deepEqual(s.org_refid, [REF]); assert.match(s.note, /không tự xác nhận được/);
+  assert.match(deleteReceipt(del(ok), 200, { Success: false, ErrorCode: "VoucherNotFound" }).note, /Không tìm thấy đề nghị/); assert.match(deleteReceipt(del(ok), 200, { Success: false, ErrorCode: "IsCreatedVoucher" }).note, /đã lập/);
+  assert.equal(deleteReceipt(del(ok), 500, null).da_xoa, false);
+});

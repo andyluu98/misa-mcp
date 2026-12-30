@@ -112,9 +112,9 @@ test("moi API khac deu bi chan voi nguoi bi gioi han, ke ca vai tro cao nhat; da
   assert.deepEqual((await c.call("amiskt_callback_results", { from_date: "2026-12-01", to_date: "2026-12-02" })).response.data, []);
   await c.close();
   const k = await join("ke-toan-truong", limit([A], [CN1]));
-  assert.deepEqual((await k.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), [...Array(13).keys()].map((i) => `AMISKT:${22 + i}`).concat(["AMISKT:36", "AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40"]));
+  assert.deepEqual((await k.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), [...Array(13).keys()].map((i) => `AMISKT:${22 + i}`).concat(["AMISKT:36", "AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40", "AMISKT:43"]));
   const k0 = await join("ke-toan-truong", limit([A]));
-  assert.deepEqual((await k0.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), ["AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40"]);
+  assert.deepEqual((await k0.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), ["AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40", "AMISKT:43"]); // :43 xoa de nghi: chi cai do chinh nguoi do gui
   await blocked(k, "meinvoice_verify_2fa", { code: "123456" }, /giới hạn theo kho/);
   for (const body of [phieu(13, [line(A)]), phieu(18, [line(A)]), phieu(5, [line(A)])]) await blocked(k0, ...save(body), /chỉ lập được chứng từ nhập, xuất/);
   await k0.close();

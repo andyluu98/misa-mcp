@@ -63,7 +63,8 @@ export function limitAllows(g, action, scope) {
   if (scope === "crm_kho") return g.kho_crm ? action !== "xoa" : !g.kho;
   if (!g.kho) return true;
   if (action === "xem") return OF_STOCK.includes(scope) || !!g.cho_xem?.includes(scope) || (g.san_pham === "AMISKT" && (scope === "ket_qua_ghi" || (scope === "cong_no" && !!g.chi_nhanh)));
-  return action === "ghi" && (scope === "ct_kho" || (!!g.chi_nhanh && OF_BRANCH.includes(scope)));
+  // Xoa: chi de nghi do chinh nguoi do gui (limits-amis.js); ASP khong co API xoa.
+  return (action === "ghi" || (action === "xoa" && g.san_pham === "AMISKT")) && (scope === "ct_kho" || (!!g.chi_nhanh && OF_BRANCH.includes(scope)));
 }
 const typeScope = (table, v) => (own(TYPE_TABLES[table], String(v)) ? TYPE_TABLES[table][String(v)] : null);
 // API co hien trong danh sach cua nguoi bi gioi han khong.
@@ -80,6 +81,7 @@ export function limitSees(g, ep) {
     if (api === "get_dictionary") return limitAllows(g, "xem", dict);
     if (api === "save") return b.voucher.every((v) => limitAllows(g, "ghi", typeScope("VOUCHER_TYPE", v.voucher_type)) && String(v.voucher_type) !== "10");
   } catch { return false; }
+  if (api === "delete") return Object.values(TYPE_TABLES.VOUCHER_TYPE).some((x) => limitAllows(g, "xoa", x));
   return STOCK_APIS.includes(api) || (["get_list_acc_obj_debt", "get_call_back_detail_error"].includes(api) && limitAllows(g, "xem", s));
 }
 // Ten nghiep vu con dung duoc, de hien cho quan tri va cho chinh nguoi do.
