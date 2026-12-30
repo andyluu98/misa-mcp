@@ -178,6 +178,7 @@ function checkVoucher(v, i, out, dupRefno, spec) {
       // Khong tra duoc qua API, hoac amiskt-rules.js tu dien: thieu thi ke toan chon khi lap, khong bat nguoi goi bia ma.
       if (f.name === "purchase_purpose_id" || f.name === "inventory_resale_type_id") return "warn";
       if (/^stock_/.test(f.name) && IS_SERVICE_REFTYPE.has(rt)) return "warn";
+      if (/^stock_/.test(f.name) && ((key === "pu_voucher" && ((rt >= 312 && rt <= 316) || (rt >= 324 && rt <= 328))) || [3032, 3033].includes(rt))) return "skip"; // mua hang, tra lai khong qua kho
       if (f.required && !f.conditional && f.in_example) return "error";
       return "warn";
     };

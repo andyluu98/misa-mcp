@@ -139,6 +139,7 @@ export function voucherReceipt(pathname, body) {
       `Mở ${app}, vào danh sách chứng từ. ${rows.join("; ")}.`,
       `Bấm nút ba chấm cạnh nút Thêm, chọn ${SCREEN}. Phân hệ chưa có chứng từ nào thì bấm "Xem danh sách chứng từ" trước; không thấy nút thì cuộn ngang sang phải.`,
       'Chọn khoảng ngày có chứng từ, bấm "Lấy dữ liệu".',
+      ...(!isAsp(pathname) && Array.isArray(body?.voucher) && body.voucher.some((v) => String(v?.voucher_type) === "18" && Number(v.total_discount_amount) > 0) ? ['Mua hàng có chiết khấu: cột "Tổng tiền TT" trên màn hình đề nghị hiện thấp hơn đúng bằng tiền chiết khấu (AMIS trừ hai lần khi hiển thị). Chứng từ lập ra vẫn đúng, đối chiếu số trên chứng từ.'] : []),
       'Chọn đúng đề nghị, bấm "Lập CT kế toán". Chứng từ được tạo ở trạng thái chưa ghi sổ, kể cả khi đã gửi is_posted_finance = true. Báo "Không thành công" thì bấm "Xem danh sách lỗi" để đọc nguyên nhân.',
       ...(!isAsp(pathname) && Array.isArray(body?.voucher) && body.voucher.some(isForeign) ? [`Chứng từ ngoại tệ báo lỗi "Loại tiền ... không có trong danh mục Loại tiền" dù danh mục đã có loại tiền đó: bật mục ${FX_OPTION}, rồi lập lại đúng đề nghị này, không cần gửi lại.`] : []),
       ...(post ? ['Kiểm tra số lượng, số tiền của chứng từ vừa lập rồi bấm "Ghi sổ" (chọn được nhiều chứng từ trong danh sách). Sau bước này tồn kho, công nợ mới thay đổi. Trong cùng một ngày, lập chứng từ nhập trước chứng từ xuất, nếu không AMIS báo xuất vượt tồn.'] : []),

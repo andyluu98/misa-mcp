@@ -19,7 +19,7 @@ const DATA = {
   1: [["KH1", { is_customer: true }], ["NCC1", { is_vendor: true }], ["CU", { is_customer: true, is_vendor: true, inactive: true }]].map(([k, x]) => ({ account_object_id: `dt-${k}`, account_object_code: k, account_object_name: `Tên ${k}`, ...x })),
   2: items,
   3: [["K1", BR], ["K2", "khac"]].map(([k, b]) => ({ stock_id: `kho-${k}`, stock_code: k, stock_name: `Kho ${k}`, branch_id: b })),
-  5: ["111", "1111", "1112", "112", "1121", "131", "133", "1331", "154", "156", "331", "333", "3331", "33311", "33312", "3333", "511", "5111", "632", "642", "6422", "711"].map((n, _, l) => ({ account_id: `tk-${n}`, account_number: n, parent_id: l.filter((p) => p !== n && n.startsWith(p)).sort((a, b) => b.length - a.length).map((p) => `tk-${p}`)[0] })),
+  5: ["111", "1111", "1112", "112", "1121", "131", "133", "1331", "154", "156", "331", "333", "3331", "33311", "33312", "3332", "3333", "511", "5111", "632", "642", "6422", "711"].map((n, _, l) => ({ account_id: `tk-${n}`, account_number: n, parent_id: l.filter((p) => p !== n && n.startsWith(p)).sort((a, b) => b.length - a.length).map((p) => `tk-${p}`)[0] })),
   8: [{ bank_account_id: "nh-1", bank_account_number: "001" }],
 };
 const dict = (data = DATA) => { const f = async (t, take, skip) => { f.reads.push(t); return (data[t] || []).slice(skip, skip + take); }; f.reads = []; return f; };
@@ -258,6 +258,49 @@ test("do that 31/12/2026: ngoai te, thue quy doi tinh tren tien quy doi; nhac ba
   const step = (b) => voucherReceipt(SAVE, b).viec_ke_toan_can_lam.join();
   assert.match(step(a.body), /không có trong danh mục Loại tiền/); assert.doesNotMatch(step(make("18")), /Loại tiền/);
   assert.doesNotMatch((await run(make("18"))).notes, /ngoại tệ/);
+});
+const THREE = [{ ...TRONG, quantity: 3, unit_price: 1000, vat_rate: 10 }, { ...TRONG, quantity: 4, unit_price: 1000, vat_rate: 8 }, { ...TRONG, quantity: 2, unit_price: 500, vat_rate: 5 }];
+test("do that 31/12/2026: chiet khau nhieu dong, nhieu thue suat o moi loai AMIS co cot chiet khau", async () => {
+  for (const t of ["10", "11", "12", "13", "17", "18", "20", "21"]) {
+    const key = ["17", "18"].includes(t) ? "discount_by_invoice_rate" : "discount_rate_voucher";
+    const a = await run(make(t, { discount_type: 2, [key]: 5 }, THREE)), b = await run(make(t, { discount_type: 3, total_discount_amount_oc: 1001 }, THREE));
+    assert.deepEqual(a.d.map((d) => pick(d, "discount_amount", "vat_amount")), [[150, 285], [200, 304], [50, 48]], t); assert.equal(a.v.total_amount, 8237, t);
+    assert.deepEqual(b.d.map((d) => pick(d, "discount_amount", "vat_amount")), [[375, 263], [501, 280], [125, 44]], t); assert.equal(b.v.total_amount, 7586, t);
+  }
+});
+test("do that 31/12/2026: tra lai, giam gia hang mua: AMIS bo chiet khau, phai tru vao don gia", async () => {
+  for (const t of ["14", "16"]) {
+    for (const [h, x] of [[{}, { discount_rate: 5 }], [{ discount_type: 2, discount_rate_voucher: 5 }, {}], [{ discount_type: 2, discount_by_invoice_rate: 5 }, {}]]) {
+      const { v, d, notes, body } = await run(make(t, h, THREE.map((o) => ({ ...o, ...x }))));
+      assert.deepEqual(d.map((o) => pick(o, "unit_price", "main_unit_price", "amount_oc", "amount", "vat_amount")), [[950, 950, 2850, 2850, 285], [950, 950, 3800, 3800, 304], [475, 475, 950, 950, 48]], t);
+      assert.deepEqual(pick(v, "total_sale_amount", "total_discount_amount", "total_vat_amount", "total_amount"), [7600, 0, 637, 8237]);
+      assert.ok(d.every((o) => !o.discount_amount && !o.discount_rate) && !("discount_type" in v)); assert.match(notes, /không có cột chiết khấu/); assert.doesNotMatch(notes, /discount_type ở đầu phiếu/);
+      assert.deepEqual(validateAmisktWrite(SAVE, body).errors, []);
+    }
+    const { v, d } = await run(make(t, { discount_type: 3, total_discount_amount_oc: 1001 }, THREE));
+    assert.deepEqual([v.total_sale_amount, v.total_amount, d[1].unit_price], [6999, 7586, 874.75]);
+    assert.doesNotMatch((await run(make(t))).notes, /chiết khấu/);
+  }
+});
+test("do that 31/12/2026: phi mua hang chia xuong dong, phan le vao dong cuoi; nhac chung tu mua dich vu", async () => {
+  const L = { ...TRONG, quantity: 1, unit_price: 1000 }, a = await run(make("18", { total_freight_amount: 1000 }, [L, L, L]));
+  assert.deepEqual(a.d.map((d) => pick(d, "freight_amount", "inward_amount")), [[333, 1333], [333, 1333], [334, 1334]]);
+  assert.deepEqual(pick(a.v, "total_inward_amount", "total_amount", "total_freight_amount"), [4000, 3300, 1000]); assert.match(a.notes, /loại 17, is_freight_service = true, Nợ 15x/);
+  const own = await run(make("18", {}, [{ ...L, freight_amount: 1000 }, L]));
+  assert.deepEqual([own.v.total_freight_amount, own.d[0].inward_amount, own.d[1].freight_amount], [1000, 2000, undefined]);
+  assert.doesNotMatch((await run(make("18"))).notes, /phí mua hàng/);
+});
+test("do that 31/12/2026: thue tieu thu dac biet; phi truoc hai quan; hang nhap khau khong qua kho", async () => {
+  const N = { ...TRONG, vat_account: undefined, quantity: 10, unit_price: 1000, import_tax_rate: 10 };
+  const a = await run(make("18", { reftype: 318 }, { ...N, special_consume_tax_rate: 20, import_charge_before_custom_amount_main_currency: 500, import_charge_amount: 700, freight_amount: 300 }));
+  assert.deepEqual(pick(a.d[0], "import_tax_rate_price", "import_tax_amount", "special_consume_tax_amount", "special_consume_tax_account", "vat_amount", "inward_amount"), [10500, 1050, 2310, "3332", 1386, 14360]);
+  assert.deepEqual(pick(a.v, "total_amount", "total_special_consume_tax_amount", "total_custom_before_amount"), [10000, 2310, 700]);
+  const b = await run(make("18", { reftype: 324, total_custom_before_amount: 700 }, { ...N, stock_code: undefined, debit_account: "632", freight_amount: 300 }));
+  assert.deepEqual([b.d[0].inward_amount, b.v.total_inward_amount, b.v.total_amount], [12000, 12000, 10000]); // thieu thi AMIS hien Tong gia tri = 0
+  assert.match(b.notes, /tồn kho KHÔNG thay đổi/); assert.deepEqual(validateAmisktWrite(SAVE, b.body).errors, []);
+  assert.match((await run(make("18", { reftype: 324 }, N))).notes, /sổ cái tăng kho mà tồn kho không tăng/);
+  const step = (x) => voucherReceipt(SAVE, x).viec_ke_toan_can_lam.join();
+  assert.match(step((await run(make("18", { discount_type: 1 }, { ...TRONG, discount_rate: 10 }))).body), /trừ hai lần/); assert.doesNotMatch(step(a.body), /trừ hai lần/);
 });
 test("xoa de nghi: kiem tham so, noi ro ket qua", () => {
   const del = (...voucher) => ({ org_company_code: "x", voucher }), ok = { voucher_type: 7, org_refid: REF };
