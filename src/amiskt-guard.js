@@ -88,6 +88,8 @@ export async function prepareBody(pathname, body, readDict) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_VERIFY_MS = 30000; // tong thoi gian cho toi da
+// Moc kiem tra som (ms ke tu luc ghi), nam TRONG lan cho dau tien (waitMs). Moc nao >= waitMs thi bo qua.
+const EARLY_CHECKS_MS = [500, 1500, 3000];
 const PAGE = 1000;
 
 const TIMEOUT = Symbol("timeout");
@@ -105,6 +107,7 @@ async function readAll(readDict, dt, deadline) {
   const all = [];
   let prevFirst = null;
   for (let page = 0; page < 10; page++) {
+    if (Date.now() >= deadline) return { rows: all, complete: false }; // het gio: khong goi them
     const rows = await withDeadline(readDict(dt, PAGE, page * PAGE), deadline);
     if (rows === TIMEOUT) return { rows: all, complete: false };
     const list = rows || [];
@@ -172,8 +175,11 @@ export async function snapshotBefore(pathname, body, readDict) {
 }
 
 // Sau khi ghi thanh cong (vao hang doi): xac nhan du lieu that su vao AMIS.
+// Lich doc: cac moc som (earlyMs), roi dung lich co ban: waitMs, sau do cu waitMs mot lan, du `tries` lan.
+// Lan doc som chi de xac nhan SOM HON: loi, do dang hay chua thay deu khong ket luan gi, va khong lan sang moc waitMs,
+// nen tong thoi gian kien nhan khong ngan hon khi khong co moc som.
 // `before` (tu snapshotBefore): chi dem ban ghi KHONG co san truoc khi ghi. before === undefined: coi nhu rong (kiem thu).
-export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs = 5000, before, maxMs = MAX_VERIFY_MS } = {}) {
+export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs = 5000, before, maxMs = MAX_VERIFY_MS, earlyMs = EARLY_CHECKS_MS } = {}) {
   if (SAVE_VOUCHER.test(pathname)) {
     return {
       verified: "khong_tu_kiem_duoc",
@@ -191,16 +197,34 @@ export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs 
   const start = Date.now();
   const deadline = start + maxMs;
   const found = new Set();
-  let waited = 0;
   let timedOut = false;
-  for (let i = 0; i < tries && found.size < todo.length; i++) {
-    if (Date.now() + waitMs >= deadline) { timedOut = true; break; }
-    await sleep(waitMs);
-    waited += waitMs;
-    const { rows, complete } = await rowsFor(readDict, todo.map((k) => wants[k]), deadline);
+  const check = async (until) => {
+    const { rows, complete } = await rowsFor(readDict, todo.map((k) => wants[k]), until);
     for (const k of todo) if (rows[wants[k].dt].some((r) => rowMatches(r, wants[k]))) found.add(k);
+    return complete;
+  };
+  const firstAt = start + waitMs;
+  if (tries > 0 && firstAt < deadline) {
+    for (const at of earlyMs) {
+      if (at >= waitMs || found.size === todo.length) break;
+      const wait = start + at - Date.now();
+      if (wait < 0) continue; // lan doc truoc cham, da qua moc nay
+      await sleep(wait);
+      try {
+        if (!(await check(firstAt))) break;
+      } catch {
+        break; // de lich co ban doc lai va bao loi neu van loi
+      }
+    }
+  }
+  for (let i = 0; i < tries && found.size < todo.length; i++) {
+    const wait = i ? waitMs : Math.max(0, firstAt - Date.now());
+    if (Date.now() + wait >= deadline) { timedOut = true; break; }
+    await sleep(wait);
+    const complete = await check(deadline);
     if (!complete && found.size < todo.length) { timedOut = true; break; }
   }
+  const waited = Date.now() - start; // thoi gian that, gom ca thoi gian doc
   const extra = already ? ` (${already} bản ghi đã có sẵn trước khi ghi, không tính)` : "";
   return found.size === todo.length
     ? { verified: true, note: `Đã đọc lại thấy đủ ${todo.length}/${todo.length} bản ghi mới trong AMIS${extra}.` }
