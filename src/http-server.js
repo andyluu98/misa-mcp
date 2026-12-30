@@ -61,8 +61,8 @@ function page(res, status, title, inner, head = "") {
 }
 function loginPage(res, { id, client, redirectUri, error, status = 200 }) {
   const to = new URL(redirectUri);
-  page(res, status, "Kết nối Claude với dữ liệu MISA của công ty", `
-<p>Ứng dụng <b>${esc(client.client_name)}</b> xin kết nối và sẽ nhận quyền của anh/chị tại <b>${esc(to.host)}</b>.</p>
+  page(res, status, "Kết nối với dữ liệu MISA", `
+<p>Ứng dụng <b>${esc(client.client_name)}</b> muốn làm việc với dữ liệu MISA của công ty theo quyền của anh/chị. Sau khi đồng ý, trình duyệt chuyển về <b>${LOCAL.has(to.hostname) ? "ứng dụng trên máy tính này" : esc(to.host)}</b>.</p>
 ${error ? `<p class="loi" role="alert">${esc(error)}</p>` : ""}
 <form method="post" action="/dang-nhap"><input type="hidden" name="phien" value="${esc(id)}">
 <label for="ma">Mã cá nhân do quản trị công ty cấp</label>

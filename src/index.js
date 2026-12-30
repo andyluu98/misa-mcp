@@ -534,6 +534,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
   if (!read && who()) {
     permission(); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay hoac doi vai tro
+    audit.noi_dung = summarizeWrite(body); // body cuoi cung, sau khi da tu dien chi nhanh va ma cong ty
     calls.getStore().log({ su_kien: "gui_lenh_ghi" }); // khong ghi duoc nhat ky thi khong gui
   }
   // Chi lenh DOC moi duoc tu thu lai khi loi mang/429/5xx; lenh ghi khong bao gio tu gui lai (tranh trung).

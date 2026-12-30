@@ -103,6 +103,8 @@ export class OAuthProvider {
     const p = this.getPending(id);
     if (!p) return null;
     this.pending.delete(id);
+    const c = this.db.clients[p.client.client_id];
+    if (c) c.da_dung = true; // da co nhan vien dang nhap: khong bi dang ky rac day ra
     const code = random();
     this.codes.set(sha256(code), { client: p.client.client_id, params: p.params, user: user.id, ver: user.phien_ban, exp: Date.now() + CODE_MS });
     const u = new URL(p.params.redirectUri);
@@ -138,12 +140,16 @@ export class OAuthProvider {
     const now = Date.now();
     const end = Date.parse(this.store.get(user).het_han);
     const access = random(), refresh = random();
-    const mine = Object.entries(this.db.tokens).filter(([, t]) => t.user === user).sort((a, b) => a[1].exp - b[1].exp);
-    for (const [k] of mine.slice(0, Math.max(0, mine.length - MAX_TOKENS_USER + 2))) delete this.db.tokens[k];
-    if (this.db.clients[client]) this.db.clients[client].da_dung = true;
+    // Qua gioi han: bo token lam moi DA DUNG truoc, roi token truy cap da co ban moi hon cua cung thiet bi, cuoi cung moi toi thiet bi cu nhat.
+    const mine = Object.entries(this.db.tokens).filter(([, t]) => t.user === user);
+    const newest = new Map();
+    for (const [, t] of mine) if (t.kind === "a") newest.set(t.family, Math.max(newest.get(t.family) || 0, t.exp));
+    const rank = (t) => (t.used ? 0 : t.kind === "a" && (t.family === family || t.exp < newest.get(t.family)) ? 1 : t.family === family ? 3 : 2);
+    const order = mine.sort(([, a], [, b]) => rank(a) - rank(b) || a.at - b.at);
+    for (const [k] of order.slice(0, Math.max(0, mine.length - MAX_TOKENS_USER + 2))) delete this.db.tokens[k];
     const exp = Math.min(now + ACCESS_MS, end);
-    this.db.tokens[sha256(access)] = { kind: "a", client, user, ver, family, exp };
-    this.db.tokens[sha256(refresh)] = { kind: "r", client, user, ver, family, exp: Math.min(now + REFRESH_MS, end) };
+    this.db.tokens[sha256(access)] = { kind: "a", client, user, ver, family, exp, at: now };
+    this.db.tokens[sha256(refresh)] = { kind: "r", client, user, ver, family, exp: Math.min(now + REFRESH_MS, end), at: now };
     this.save();
     return { access_token: access, token_type: "bearer", expires_in: Math.max(1, Math.floor((exp - now) / 1000)), refresh_token: refresh };
   }

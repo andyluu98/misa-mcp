@@ -106,25 +106,51 @@ const VOUCHER_TYPE = {
 // Trong mot chung tu, `reftype` va cac khoi con (in_outward, sa_invoice...) cung noi len loai chung tu:
 // chi nhan dung cac ma va khoi con ma tai lieu MISA ghi cho loai do (phieu xuat kho khong mang ma ban hang).
 const SCHEMA = JSON.parse(fs.readFileSync(new URL("./amiskt-schema.json", import.meta.url), "utf8"));
-const VOUCHER_RULE = new Map(Object.values(SCHEMA.vouchers).map((v) => {
-  const desc = (v.header || []).find((f) => f.name === "reftype")?.desc || "";
-  return [String(v.voucher_type), { ref: new Set([...desc.matchAll(/^\s*(\d{3,4})\s*:/gm)].map((m) => m[1])), sub: new Set(["detail", ...Object.keys(v.sub || {})]) }];
-}));
+const codesOf = (fields) => [...((fields || []).find((f) => f.name === "reftype")?.desc || "").matchAll(/^\s*(\d{3,4})\s*:/gm)].map((m) => m[1]);
+// voucher_type -> { ref: ma reftype hop le, sub: Map(khoi con -> ma reftype hop le trong khoi do) }
+const VOUCHER_RULE = new Map(Object.values(SCHEMA.vouchers).map((v) => [String(v.voucher_type), {
+  ref: new Set(codesOf(v.header)),
+  sub: new Map([["detail", new Set(codesOf(v.detail))], ...Object.entries(v.sub || {}).map(([k, f]) => [k, new Set(codesOf(f))])]),
+}]));
 // Mot so khoi con chi co trong vi du chinh thuc cua MISA ma khong co trong bang mo ta truong: lay them tu danh muc API.
 for (const p of Object.values(JSON.parse(fs.readFileSync(new URL("./catalog.json", import.meta.url), "utf8")).products)) {
   for (const e of p.endpoints) {
     if (!/\/(amiskt|asp)\/v1\/save$/.test(e.path)) continue;
-    for (const v of JSON.parse(e.body_example).voucher) for (const [k, x] of Object.entries(v)) if (x && typeof x === "object") VOUCHER_RULE.get(String(v.voucher_type))?.sub.add(k);
+    for (const v of JSON.parse(e.body_example).voucher) {
+      const rule = VOUCHER_RULE.get(String(v.voucher_type));
+      for (const [k, x] of Object.entries(v)) {
+        if (!rule || !x || typeof x !== "object") continue;
+        if (!rule.sub.has(k)) rule.sub.set(k, new Set());
+        for (const it of [x].flat()) if (it?.reftype) rule.sub.get(k).add(String(it.reftype));
+      }
+    }
   }
+}
+const BLOCKS = new Set([...VOUCHER_RULE.values()].flatMap((r) => [...r.sub.keys()]));
+function checkReftype(k, v, allowed, label) {
+  if (fold(k) !== "reftype") return;
+  if (k !== "reftype") throw new PermissionError(`${label} có trường "${k.slice(0, 40)}" không hợp lệ (chỉ chấp nhận "reftype").`);
+  if (v !== null && !(["string", "number"].includes(typeof v) && allowed.has(String(v)))) throw new PermissionError(`${label}.reftype=${String(v).slice(0, 20)} không thuộc loại chứng từ này.`);
 }
 function checkVoucher(it, label) {
   const rule = VOUCHER_RULE.get(String(it.voucher_type));
   if (!rule) throw new PermissionError(`${label}: loại chứng từ chưa có quy tắc nên bị chặn theo mặc định.`);
   for (const [k, v] of Object.entries(it)) {
-    if (fold(k) === "reftype") {
-      if (k !== "reftype") throw new PermissionError(`${label} có trường "${k.slice(0, 40)}" không hợp lệ (chỉ chấp nhận "reftype").`);
-      if (v !== null && !(["string", "number"].includes(typeof v) && rule.ref.has(String(v)))) throw new PermissionError(`${label}.reftype=${String(v).slice(0, 20)} không thuộc loại chứng từ voucher_type=${it.voucher_type}.`);
-    } else if (v && typeof v === "object" && !rule.sub.has(k)) throw new PermissionError(`${label} có khối dữ liệu "${k.slice(0, 40)}" không thuộc loại chứng từ này.`);
+    checkReftype(k, v, rule.ref, label);
+    if (v === null || v === undefined) continue;
+    const isBlock = BLOCKS.has(fold(k));
+    if (typeof v !== "object" && !isBlock) continue;
+    const codes = rule.sub.get(k);
+    if (typeof v !== "object" || !codes) throw new PermissionError(`${label} có khối dữ liệu "${k.slice(0, 40)}" không thuộc loại chứng từ này.`);
+    // Ben trong khoi con chi co gia tri don: khong long them chung tu khac.
+    for (const row of Array.isArray(v) ? v : [v]) {
+      if (!isObj(row)) throw new PermissionError(`${label}.${k} phải gồm các đối tượng JSON.`);
+      noShadowTypeKeys(row, "", `${label}.${k}`);
+      for (const [k2, v2] of Object.entries(row)) {
+        checkReftype(k2, v2, codes, `${label}.${k}`);
+        if (v2 !== null && (typeof v2 === "object" || BLOCKS.has(fold(k2)))) throw new PermissionError(`${label}.${k} có khối lồng "${k2.slice(0, 40)}" không được phép.`);
+      }
+    }
   }
 }
 export const TYPE_TABLES = { DATA_TYPE, DICT_TYPE, VOUCHER_TYPE };
@@ -243,11 +269,30 @@ export function endpointAllowed(role, ep) {
 // Kiem quyen cho mot lenh goi. `matches` = MOI API trong danh muc trung (method, duong dan da dien tham so).
 // Nem PermissionError neu khong duoc phep.
 // Header nghiep vu duoc phep dat tay. Moi header khac (vd X-Original-URL) co the lam may chu trung gian hieu sai duong dan.
-const HEADERS_OK = new Set(["taxcode", "companytaxcode", "content-type"]);
+const HEADERS_OK = new Set(["taxcode", "companytaxcode"]);
+// Lenh ghi phai ghi lai duoc day du trong nhat ky: khong khoa trung ten (MISA khong phan biet hoa thuong), khong qua nhieu ban ghi hay tham so.
+function checkLoggable({ body, query, path }) {
+  const walk = (v, d) => {
+    if (d > 20) throw new PermissionError("Nội dung lồng quá sâu.");
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, d + 1));
+    if (!isObj(v)) return;
+    const seen = new Set();
+    for (const [k, x] of Object.entries(v)) {
+      if (seen.has(fold(k))) throw new PermissionError(`Nội dung có hai trường trùng tên khi bỏ phân biệt hoa thường: "${k.slice(0, 40)}".`);
+      seen.add(fold(k));
+      walk(x, d + 1);
+    }
+  };
+  walk(body, 0);
+  for (const l of isObj(body) ? Object.values(body) : [body]) if (Array.isArray(l) && l.length > 200) throw new PermissionError("Mỗi lệnh ghi tối đa 200 bản ghi. Hãy chia thành nhiều lô.");
+  const q = Object.entries(query || {});
+  if (q.length > 10 || q.some(([k, v]) => k.length > 60 || String(v).length > 250) || String(path).length > 280) throw new PermissionError("Lệnh ghi có quá nhiều hoặc quá dài tham số trên đường dẫn.");
+}
 export function authorizeCall(role, { code, method, path, matches, body, read, query, headers }) {
   for (const h of Object.keys(headers || {})) if (!HEADERS_OK.has(h.toLowerCase())) throw new PermissionError(`Không được đặt header "${h.slice(0, 40)}" ở chế độ máy chủ.`);
   if ((code === "AMISKT" || code === "ASP") && query && Object.keys(query).length) throw new PermissionError("API này chỉ nhận tham số trong body, không nhận tham số trên đường dẫn.");
   if (!matches?.length) throw new PermissionError(`${method} ${path} không có trong danh mục API đã xếp quyền nên bị chặn theo mặc định.`);
+  if (!read) checkLoggable({ body, query, path });
   const need = [];
   for (const ep of matches) {
     const s = ENDPOINT_SCOPE.get(ep.id);
@@ -280,9 +325,9 @@ const hiddenKey = (k, crm) => (crm ? COST.test(k) : PRICE.test(k) && !PRICE_OK.t
 export function hidePrices(v, crm = false, depth = 0) {
   if (depth > 60) return "[đã ẩn]";
   if (Array.isArray(v)) return v.map((x) => hidePrices(x, crm, depth + 1));
-  if (typeof v === "string" && /^\s*[[{]/.test(v)) {
+  if (typeof v === "string" && /^\s*["[{]/.test(v)) {
     // JSON long trong chuoi: mo ra de loc; khong mo duoc ma co ten truong gia thi an ca chuoi.
-    try { return hidePrices(JSON.parse(v), crm, depth + 1); } catch { return (crm ? COST : PRICE).test(v) ? "[đã ẩn]" : v; }
+    try { const p = JSON.parse(v), r = hidePrices(p, crm, depth + 1); return r === p ? v : r; } catch { return (crm ? COST : PRICE).test(v) ? "[đã ẩn]" : v; }
   }
   if (!isObj(v)) return v;
   return Object.fromEntries(Object.entries(v).filter(([k]) => !hiddenKey(k, crm)).map(([k, x]) => [k, hidePrices(x, crm, depth + 1)]));

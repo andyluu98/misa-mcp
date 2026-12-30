@@ -181,6 +181,17 @@ test("dang nhap don dap: nguoi da tung dang nhap khong bi day ung dung ra; token
   assert.equal((await refresh(L.client, t.refresh_token)).status, 400); // dung lai trong 60 giay cung chi toi da vai lan
   for (let i = 0; i < 60; i++) S.provider.issue(L.client.client_id, u.id, S.store.get(u.id).phien_ban, "f");
   assert.ok(Object.values(S.provider.db.tokens).filter((x) => x.user === u.id).length <= 40);
+  // Hai thiet bi thay nhau lam moi 60 lan: khong thiet bi nao bi dang xuat oan, thiet bi thu ba de yen van con
+  const v = S.add("thu-kho"), ver = 1, id = L.client.client_id;
+  let a = S.provider.issue(id, v.id, ver, "A"), b = S.provider.issue(id, v.id, ver, "B");
+  const c = S.provider.issue(id, v.id, ver, "C");
+  for (let i = 0; i < 60; i++) {
+    a = await S.provider.exchangeRefreshToken(L.client, a.refresh_token);
+    assert.ok(await S.provider.verifyAccessToken(b.access_token));
+    b = await S.provider.exchangeRefreshToken(L.client, b.refresh_token);
+    assert.ok(await S.provider.verifyAccessToken(a.access_token));
+  }
+  assert.ok(await S.provider.exchangeRefreshToken(L.client, c.refresh_token));
   S.provider.db.tokens = {}; // ca ky nghi khong ai dung
   for (let i = 0; i < 600; i++) S.provider.register({ client_id: `rac2-${i}`, client_id_issued_at: 9e9, redirect_uris: [CB] });
   assert.ok((await openLogin(L.client, pkce())).phien);

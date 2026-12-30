@@ -1,7 +1,9 @@
 // Phan quyen qua may chu that: nhieu nguoi, moi nguoi mot vai tro, MISA gia lap dem tung yeu cau gui di.
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { startAll, BRANCH } from "./server-helpers.js";
+const sha256 = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
 let S, kho, ktv, ktt, gd, kd;
 before(async () => {
@@ -110,7 +112,7 @@ test("khong ghi duoc nhat ky thi khong gui lenh ghi", async () => {
 });
 test("nhat ky khong bi lam hong hay giau noi dung: chuoi gay nhieu, duong dan qua tham so, truong rac", async () => {
   const l0 = S.logs().length; // doc duoc = moi dong la JSON hop le
-  await kho.call("misa_call", { product: "AMISKT", method: "POST", path: "/amiskt/v1/{x}", path_params: { x: "save" }, body: phieu(8, { refno: '"token":123456 \n{"nguoi":"nv999"}', ID: 1, Id: 2, iD: 3, id: 4, code: 5, Code: 6, CODE: 7, total_amount: 777 }) });
+  await kho.call("misa_call", { product: "AMISKT", method: "POST", path: "/amiskt/v1/{x}", path_params: { x: "save" }, body: phieu(8, { refno: '"token":123456 \n{"nguoi":"nv999"}', a1: 1, a2: 2, a3: 3, id: 4, code: 5, a6: 6, a7: 7, total_amount: 777 }) });
   await gd.call("misa_call", { product: "AMISKT", method: "POST", path: "/token:123456", body: {} });
   await ktt.call("misa_call_endpoint", { id: "MEINVOICE:31", query: { refid: "HD-123" } });
   const l = S.logs().slice(l0);
@@ -121,6 +123,16 @@ test("nhat ky khong bi lam hong hay giau noi dung: chuoi gay nhieu, duong dan qu
   assert.match(w.noi_dung.ma_bam, /^[0-9a-f]{64}$/);
   assert.ok(l.some((x) => x.tham_so?.refid === "HD-123"));
   assert.ok(!l.some((x) => x.nguoi === "nv999"));
+  await ktt.call("misa_call_endpoint", { id: "MEINVOICE:6", body: { SignType: 2, InvoiceData: [{ RefID: "HD-9", TotalAmount: 5000 }] } });
+  assert.deepEqual(S.logs().at(-1).noi_dung.ban_ghi, [{ RefID: "HD-9", TotalAmount: 5000 }]);
+  const rac = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`a${i}`, 1]));
+  assert.equal((await quiet(() => ktt.call("misa_call_endpoint", { id: "MEINVOICE:31", query: { ...rac, refid: "HD-1" } }))).denied, true);
+  // Ma bam trong nhat ky trung noi dung that da gui (sau khi tu dien ma cong ty)
+  const args = { id: "AMISKT:39", body: phieu(8, { refno: "PX-BAM" }) };
+  const p = await kho.call("misa_call_endpoint", args);
+  await kho.call("misa_call_endpoint", { ...args, confirm_token: p.confirm_code });
+  const sent = S.stub.hits.filter((h) => h.body.includes("PX-BAM")).at(-1).body;
+  assert.equal(S.logs().filter((x) => x.su_kien === "gui_lenh_ghi").at(-1).noi_dung.ma_bam, sha256(sent));
 });
 test("header la, tham so tren duong dan bi chan", async () => {
   for (const extra of [{ headers: { "X-Original-URL": "/amiskt/v1/get_list_acc_obj_debt" } }, { headers: { "X-Rewrite-Url": "/x" } }, { query: { data_type: 1 } }]) {

@@ -25,7 +25,13 @@ die() { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
 # Không đụng vào máy đang có trang web khác.
 # Dòng đầu tệp Caddyfile do script này tạo. Tệp khác dòng này là của người dùng: không bao giờ ghi đè.
 MARK="# Tep nay do cai-dat-vps.sh cua misa-mcp tao, chay lai script se ghi de."
-if [ -s /etc/caddy/Caddyfile ] && [ "$(head -1 /etc/caddy/Caddyfile)" != "$MARK" ] && ! grep -q "^:80 {" /etc/caddy/Caddyfile; then
+# Tệp mẫu nguyên vẹn đi kèm gói Caddy (so bằng mã băm của gói) thì được thay.
+caddyfile_goc() {
+  local m
+  m="$(dpkg-query -W -f='${Conffiles}\n' caddy 2>/dev/null | awk '$1=="/etc/caddy/Caddyfile"{print $2}')"
+  [ -n "$m" ] && [ "$(md5sum < /etc/caddy/Caddyfile | cut -d' ' -f1)" = "$m" ]
+}
+if [ -s /etc/caddy/Caddyfile ] && [ "$(head -1 /etc/caddy/Caddyfile)" != "$MARK" ] && ! caddyfile_goc; then
   die "Máy này đã có trang web khác chạy bằng Caddy. Hãy dùng VPS riêng, hoặc tự thêm phần cấu hình trong trien-khai/Caddyfile.mau."
 fi
 for p in 80 443; do
@@ -128,6 +134,27 @@ SystemCallErrorNumber=EPERM
 WantedBy=multi-user.target
 UNIT
 
+# Node.js được tự vá, nhưng tiến trình đang chạy vẫn dùng bản cũ: khởi động lại mỗi tuần vào sáng Chủ nhật.
+cat > /etc/systemd/system/misa-mcp-khoi-dong-lai.service <<'UNIT'
+[Unit]
+Description=Khoi dong lai MISA MCP de dung ban va moi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart misa-mcp.service
+UNIT
+cat > /etc/systemd/system/misa-mcp-khoi-dong-lai.timer <<'UNIT'
+[Unit]
+Description=Khoi dong lai MISA MCP hang tuan
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 Asia/Ho_Chi_Minh
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 say "5/7 Cấu hình HTTPS tự động (Caddy)"
 [ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.cu-$(date +%y%m%d-%H%M%S)"
 { echo "$MARK"; sed "s/misa\.congty\.vn/$DOMAIN/; s/127\.0\.0\.1:8790/127.0.0.1:$PORT/" "$SRC/trien-khai/Caddyfile.mau"; } > /etc/caddy/Caddyfile
@@ -172,7 +199,7 @@ LOGIN_HOME="$(getent passwd "$LOGIN_USER" | cut -d: -f6)"
 KEY_OK=0
 if [ -s "$LOGIN_HOME/.ssh/authorized_keys" ]; then
   { journalctl -t sshd -t sshd-session --since "-30 days" --no-pager 2>/dev/null || true; cat /var/log/auth.log 2>/dev/null || true; } > /run/misa-mcp-ssh.log
-  grep -qE "Accepted publickey for $LOGIN_USER " /run/misa-mcp-ssh.log && KEY_OK=1
+  grep -qE "sshd(-session)?\\[[0-9]+\\]: Accepted publickey for $LOGIN_USER from " /run/misa-mcp-ssh.log && KEY_OK=1
   rm -f /run/misa-mcp-ssh.log
 fi
 if [ "$KEY_OK" = 1 ]; then
@@ -185,6 +212,7 @@ fi
 say "7/7 Khởi động dịch vụ"
 systemctl daemon-reload
 systemctl enable misa-mcp >/dev/null 2>&1
+systemctl enable --now misa-mcp-khoi-dong-lai.timer >/dev/null 2>&1
 systemctl restart misa-mcp
 systemctl enable caddy >/dev/null 2>&1; systemctl restart caddy
 sleep 3

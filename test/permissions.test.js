@@ -45,7 +45,7 @@ test("ke toan truong gui duoc moi chung tu mau cua MISA (khong chan nham reftype
   assert.equal(n, 38);
 });
 test("phieu xuat kho mang ma ban hang, hoac kem hoa don: bi chan", () => {
-  for (const x of [{ reftype: 3530 }, { reftype: "3530" }, { RefType: 2022 }, { reftype: [2022] }, { sa_invoice: {} }, { Detail: [] }]) denied(() => call("thu-kho", "AMISKT:40", { body: { voucher: [{ voucher_type: 8, ...x }] } }));
+  for (const x of [{ reftype: 3530 }, { reftype: "3530" }, { RefType: 2022 }, { reftype: [2022] }, { sa_invoice: {} }, { Detail: [] }, { detail: [{ reftype: 3530 }] }, { detail: [{ sa_invoice: { a: 1 } }] }, { detail: [{ x: [1] }] }, { sa_invoice: "{}" }, { detail: "[]" }, { detail: [{ voucher_type: 4 }] }, { refno: "A", RefNo: "B" }]) denied(() => call("thu-kho", "AMISKT:40", { body: { voucher: [{ voucher_type: 8, ...x }] } }));
   call("thu-kho", "AMISKT:40", { body: { voucher: [{ voucher_type: 8, reftype: 2022, detail: [{}] }] } });
 });
 const V = (t) => ({ voucher: [{ voucher_type: t }] });
@@ -103,6 +103,7 @@ test("tep vai tro: chan go sai, chan '*' cho quyen ghi", () => {
 test("an gia mua, gia von nhung giu gia ban va so luong", () => {
   const v = hidePrices({ Data: [{ inventory_item_code: "H1", quantity: 5, unit_price: 9, sale_price1: 12, amount_balance: 45, nested: { main_unit_cost: 1, name: "x" } }] });
   assert.deepEqual(hidePrices({ a: '[{"unit_price":1,"n":2}]', b: '{hong "unit_price":5' }), { a: [{ n: 2 }], b: "[đã ẩn]" });
+  assert.deepEqual(hidePrices({ a: JSON.stringify(JSON.stringify({ unit_price: 1, n: 2 })), b: '"ghi chú"' }), { a: { n: 2 }, b: '"ghi chú"' });
   assert.deepEqual(hidePrices({ purchased_price: 1, unit_cost: 2, price: 3, total: 4, buyer_name: "A" }, true), { price: 3, total: 4, buyer_name: "A" });
   assert.deepEqual(v, { Data: [{ inventory_item_code: "H1", quantity: 5, sale_price1: 12, nested: { name: "x" } }] });
 });

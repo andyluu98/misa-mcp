@@ -73,14 +73,14 @@ export class UserStore {
   data() { return this.readUsers(this.file); }
   // Cong ty da dung vai tro rieng ma tep bien mat: chan tat ca, khong am tham quay ve vai tro mau (co the rong hon).
   roles() {
-    if (fs.existsSync(this.rolesFile)) this.customSeen = true;
-    else if (this.customSeen || this.data().vai_tro_rieng) throw new Error(`Không thấy tệp vai trò riêng của công ty (${this.rolesFile}). Khôi phục tệp từ bản sao lưu, hoặc chạy lệnh dung-vai-tro-mau.`);
+    const custom = this.data().vai_tro_rieng;
+    if (fs.existsSync(this.rolesFile)) { if (!custom) this.update(() => {}); } // ghi nho xuong dia ngay lan dau thay tep
+    else if (custom) throw new Error(`Không thấy tệp vai trò riêng của công ty (${this.rolesFile}). Khôi phục tệp từ bản sao lưu, hoặc chạy lệnh dung-vai-tro-mau.`);
     return this.readRoles(this.rolesFile);
   }
   useDefaultRoles() {
     if (fs.existsSync(this.rolesFile)) throw new Error(`Tệp ${this.rolesFile} vẫn còn. Chuyển tệp đi nơi khác trước.`);
     this.update((d) => { d.vai_tro_rieng = false; });
-    this.customSeen = false;
   }
   get(id) { return this.data().nhan_vien.find((u) => u.id === id) || null; }
 
@@ -105,11 +105,18 @@ export class UserStore {
 
   // Sua kho duoi khoa tep: hai lenh quan ly chay cung luc khong ghi de len nhau.
   update(fn) {
+    for (let i = 0; ; i++) {
+      try { return this.updateOnce(fn); } catch (e) { if (!e.lostLock || i >= 5) throw e; }
+    }
+  }
+  updateOnce(fn) {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const lock = path.join(this.dir, ".khoa-ghi");
+    const nonce = crypto.randomBytes(16).toString("hex");
+    const mine = () => { try { return fs.readFileSync(lock, "utf8") === nonce; } catch { return false; } };
     let fd;
     for (let i = 0; ; i++) {
-      try { fd = fs.openSync(lock, "wx", 0o600); break; } catch (e) {
+      try { fd = fs.openSync(lock, "wx", 0o600); fs.writeSync(fd, nonce); break; } catch (e) {
         if (!["EEXIST", "EPERM", "EACCES"].includes(e.code)) throw e;
         // Khoa bi bo lai (lenh truoc bi tat ngang): moi lan ghi chi mat vai phan nghin giay, nen qua 5 giay la khoa chet.
         let old = 0;
@@ -123,11 +130,13 @@ export class UserStore {
       const d = structuredClone(parseUsers(this.file, fs.existsSync(this.file)));
       d.vai_tro_rieng = !!d.vai_tro_rieng || fs.existsSync(this.rolesFile);
       const out = fn(d);
+      // Khoa cua minh bi lenh khac go nham (tuong la khoa chet) => bo ket qua, lam lai tu dau tren du lieu moi nhat.
+      if (!mine()) throw Object.assign(new Error("Mất khóa ghi, đang thử lại."), { lostLock: true });
       writePrivate(this.file, JSON.stringify(d, null, 2) + "\n");
       return out;
     } finally {
       fs.closeSync(fd);
-      fs.rmSync(lock, { force: true });
+      if (mine()) fs.rmSync(lock, { force: true });
     }
   }
 
