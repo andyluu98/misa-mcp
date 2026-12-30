@@ -105,16 +105,19 @@ test("moi API khac deu bi chan voi nguoi bi gioi han, ke ca vai tro cao nhat; da
     assert.ok(!JSON.stringify(r).includes(SECRET), `${e.id} lo du lieu`);
     if (r.http_status) open.push(e.id); else assert.equal(S.stub.hits.length, n, e.id);
   }
-  assert.deepEqual(open, ["AMISKT:2", "AMISKT:6", "AMISKT:14", "AMISKT:18", "AMISKT:19", "AMISKT:21", "AMISKT:44", "AMISKT:45", "AMISKT:46"]);
+  assert.deepEqual(open, ["AMISKT:2", "AMISKT:6", "AMISKT:14", "AMISKT:18", "AMISKT:19", "AMISKT:21", "AMISKT:42", "AMISKT:44", "AMISKT:45", "AMISKT:46"]);
   const seen = (await c.call("misa_list_endpoints", { limit: 200 })).endpoints.map((e) => e.id);
   assert.deepEqual(seen, open);
   assert.match((await c.call("misa_describe_endpoint", { id: "AMISCRM:32" })).error, /giới hạn theo kho/);
-  await blocked(c, "amiskt_callback_results", { from_date: "2026-12-01", to_date: "2026-12-02" }, /giới hạn theo kho/);
+  assert.deepEqual((await c.call("amiskt_callback_results", { from_date: "2026-12-01", to_date: "2026-12-02" })).response.data, []);
   await c.close();
   const k = await join("ke-toan-truong", limit([A], [CN1]));
-  assert.deepEqual((await k.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), ["AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40"]);
+  assert.deepEqual((await k.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), [...Array(13).keys()].map((i) => `AMISKT:${22 + i}`).concat(["AMISKT:36", "AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40"]));
+  const k0 = await join("ke-toan-truong", limit([A]));
+  assert.deepEqual((await k0.call("misa_list_endpoints", { limit: 200 })).endpoints.filter((e) => e.kind === "ghi").map((e) => e.id), ["AMISKT:37", "AMISKT:38", "AMISKT:39", "AMISKT:40"]);
   await blocked(k, "meinvoice_verify_2fa", { code: "123456" }, /giới hạn theo kho/);
-  for (const body of [phieu(13, [line(A)]), phieu(18, [line(A)]), phieu(5, [line(A)])]) await blocked(k, ...save(body), /chỉ lập được chứng từ nhập, xuất/);
+  for (const body of [phieu(13, [line(A)]), phieu(18, [line(A)]), phieu(5, [line(A)])]) await blocked(k0, ...save(body), /chỉ lập được chứng từ nhập, xuất/);
+  await k0.close();
   await blocked(k, "misa_call_endpoint", { id: "AMISKT:43", body: { voucher: [{ voucher_type: 7, org_refid: "1" }] } }, /giới hạn theo kho/);
   await blocked(k, "misa_call_endpoint", { id: "AMISKT:15", body: { dictionary: [{ dictionary_type: 5, stock_code: A.ma }] } }, /giới hạn theo kho/);
   await k.close();
@@ -205,7 +208,7 @@ test("gioi han hong: chan dung nguoi do, nguoi khac van dung duoc", async () => 
 test("misa_status neu ro gioi han; nguoi khong bi gioi han van nhu cu", async () => {
   const c = await join("giam-doc", limit([A], [CN1])), d = await join("giam-doc");
   const x = (await c.call("misa_status")).nguoi_dung;
-  assert.deepEqual(x.gioi_han.kho, [A]); assert.deepEqual(x.gioi_han.chi_nhanh, [CN1]); assert.equal(x.duoc_xem.length, 5); assert.ok(!x.duoc_xem.includes("Tất cả"));
+  assert.deepEqual(x.gioi_han.kho, [A]); assert.deepEqual(x.gioi_han.chi_nhanh, [CN1]); assert.equal(x.duoc_xem.length, 6); assert.ok(!x.duoc_xem.includes("Tất cả"));
   assert.equal((await d.call("misa_status")).nguoi_dung.gioi_han, undefined);
   const r = await read(d, TON); assert.equal(r.response.Data.length, 3); assert.equal(r.gioi_han, undefined);
   await c.close(); await d.close();

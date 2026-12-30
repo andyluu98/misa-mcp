@@ -14,6 +14,7 @@ import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore } from "./amisk
 import { validateAmisktWrite } from "./amiskt-validate.js";
 import { PermissionError, hidePrices, hideSalary } from "./permissions.js";
 import { summarizeWrite } from "./audit.js";
+import { rowsOf } from "./limits-crm.js";
 
 // Ngu canh cua lenh dang chay: { server, principal, audit, extra, log, site }. Che do may ca nhan (stdio): principal = undefined.
 const calls = new AsyncLocalStorage();
@@ -120,14 +121,15 @@ function classifyFree(code, method, np) {
 
 // Kiem quyen theo duong dan that (da dien tham so) va body that. Khong co principal (may ca nhan) => bo qua.
 // Tra ve cach thu hep theo kho, chi nhanh (limitCall) neu nguoi nay bi gioi han.
-function checkPermission({ code, m, filled, endpoint, read, body, query, headers, final }) {
+function checkPermission({ code, m, filled, endpoint, read, body, query, headers, final, base }) {
   const p = who();
   if (!p) return null;
   const matches = [...byId.values()].filter((e) => e.product === code && String(e.method).toUpperCase() === m && segMatch(segsOf(e.path), segsOf(filled)));
   if (endpoint && !matches.includes(endpoint)) matches.push(endpoint);
   // Cung mot duong dan that co the trung nhieu mau ("/x/{id}" va "/x/modified"): phai du quyen cho MOI mau trung.
-  p.authorize({ code, method: m, path: filled, matches, body, read, query, headers });
-  return p.narrow({ code, path: filled, body, read, final });
+  const need = p.authorize({ code, method: m, path: filled, matches, body, read, query, headers });
+  Object.assign(base, { code, method: m, path: filled, read, need });
+  return p.narrow({ ...base, body, query, final });
 }
 
 // ---- Dien tham so duong dan (khong dung RegExp dong tu du lieu nguoi dung) ----
@@ -310,7 +312,7 @@ const REF_MS = 900000; // dai hon han cua ma xac nhan
 const refs = new Map(); // khoa noi dung -> { nguoi, ids, exp }
 function ownRefs(nguoi, code, body) {
   const b = structuredClone(body), now = Date.now();
-  for (const v of b.voucher) for (const o of [v, ...v.detail]) for (const k of ["org_refid", "refid", "ref_detail_id"]) delete o[k];
+  for (const v of b.voucher) for (const o of [v, ...Object.values(v).filter((x) => x && typeof x === "object").flat()]) for (const k of ["org_refid", "refid", "ref_detail_id"]) delete o[k];
   for (const [k, r] of refs) if (r.exp <= now) refs.delete(k);
   const key = specHashOf({ nguoi, code, b });
   let r = refs.get(key);
@@ -323,6 +325,30 @@ function ownRefs(nguoi, code, body) {
   b.voucher = b.voucher.map((v, i) => ({ ...v, org_refid: r.ids[i] }));
   // claim: chi MOT lenh duoc gui voi bo ma nay (hai lenh giong het xac nhan cung luc thi lenh sau dung lai).
   return { body: b, claim: () => refs.get(key) === r && refs.delete(key) };
+}
+
+// ---- Doc nhieu trang trong mot lenh (gioi han loc sau khi phan trang nen moi trang co the gan rong) ----
+// pages = { count, make(i, so dong da doc) -> { query } | { body }, fromZero }; send(phan rieng cua trang) -> { status, data }.
+// het = da thay trang rong; loi = dung giua chung vi loi.
+export async function readPages({ count, make, fromZero }, send) {
+  const rows = [], seen = new Set();
+  let last = null, het = false, loi = false, read = 0;
+  for (let i = 0; i < count; i++) {
+    const r = await send(make(i, read)), d = deepUnwrap(r.data), l = r.status === 200 ? rowsOf(d) : null;
+    const zero = fromZero && i === 0; // trang 0 co the khong ton tai (CRM danh so tu 1): khong ket luan gi tu no
+    if (!l) { last = { status: r.status, data: d }; if (zero) continue; loi = true; break; }
+    const fresh = l.filter((x) => { const k = JSON.stringify(x); return !seen.has(k) && seen.add(k); });
+    if (!l.length || (!fresh.length && !(fromZero && i === 1))) { if (zero) continue; het = true; break; }
+    read += l.length;
+    rows.push(...fresh);
+  }
+  if (loi && !rows.length) return { ...last, het, loi, read };
+  return { status: 200, data: { success: true, data: rows }, het, loi, read };
+}
+// Doc CRM bang quyen cua he thong, chi de kiem pham vi truoc khi gui; khong tra ve cho nguoi dung. rows = null: khong doc duoc.
+async function crmGet(path, query) {
+  const r = await callMisa({ product: "AMISCRM", method: "GET", path, query }, { internal: true });
+  return { rows: r.http_status === 200 ? rowsOf(r.response) : null };
 }
 
 // ---- Danh muc kho hien tai tren MISA ----
@@ -345,6 +371,7 @@ export async function readAllRows(id, data_type, ten, keyOf) {
 const STOCK_MS = 60000;
 const stockLists = new Map(); // san pham -> { exp, rows: Promise }
 async function checkStocks(code, kho) {
+  if (!kho?.length) return;
   let c = stockLists.get(code);
   if (!c || c.exp <= Date.now()) {
     c = { exp: Date.now() + STOCK_MS, rows: readAllRows(PLACE_LISTS[code][0], 3, "kho", (x) => x?.stock_id) };
@@ -549,10 +576,11 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const filledSync = fillSync(tpl, path_params);
   const guardPath = isAmisktWrite(code, tpl) ? tpl : filledSync;
   Object.assign(audit, { san_pham: code, lenh: `${m} ${filledSync}`, tham_so: query && Object.keys(query).length ? query : undefined, api: endpoint?.id, loai: read ? "xem" : "ghi" });
-  const permission = (final) => (internal ? null : checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers, final }));
+  const base = {}; // phan khong doi cua lenh, dung lai khi loc du lieu tra ve
+  const permission = (final) => (internal ? null : checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers, final, base }));
   if (!read && who()) audit.noi_dung = summarizeWrite(body);
   const narrowed = permission(false);
-  if (narrowed) body = narrowed.body; // da ep kho, chi nhanh
+  if (narrowed) { body = narrowed.body; query = narrowed.query ?? query; } // da ep pham vi
   const guarded = !read && isAmisktWrite(code, guardPath);
   let notes = [];
   let before, own;
@@ -565,11 +593,12 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
       };
     }
     if (guarded && Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON { org_company_code, voucher|dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
-    if (narrowed) { own = ownRefs(who().id, code, body); body = own.body; }
+    if (narrowed?.refs) { own = ownRefs(who().id, code, body); body = own.body; }
     if (guarded) ({ body, notes } = await prepareBody(guardPath, body, amisktReadDict));
     if (own) notes.push("Mã gốc chứng từ (org_refid) do hệ thống tự đặt; refid, ref_detail_id do người gọi ghi đã được bỏ.");
     const now = guarded ? permission(true) : null; // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
     if (now) await checkStocks(code, now.kho);
+    if (!guarded) await narrowed?.check?.(crmGet);
     // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
@@ -625,29 +654,34 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   // Token endpoint cua san pham chua cau hinh: bao loi than thien, khong goi mang.
   if (auth.isAuthPath(tpl) && !configured(code).ok) throw new Error(`Chưa cấu hình ${PRODUCTS[code].name}: thiếu ${configured(code).missing.join(", ")}. Bổ sung vào file .env hoặc biến môi trường của MCP rồi khởi động lại.`);
   const p = await fillPath(code, tpl, path_params);
-  const qs = query && Object.keys(query).length ? "?" + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString() : "";
+  const qsOf = (q) => (q && Object.keys(q).length ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString() : "");
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
   let sending = null;
   if (!read && who()) {
-    if (own) await checkStocks(code, permission(true)?.kho || []);
+    const plan = permission(true);
+    if (own) await checkStocks(code, plan?.kho);
+    await plan?.check?.(crmGet); // chu so huu co the da doi trong luc cho xac nhan
     sending = permission(true); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay, doi vai tro hoac doi gioi han
     if (own && !own.claim()) return { executed: false, error: "Chứng từ giống hệt vừa được gửi hoặc bản xem trước đã quá hạn. Lệnh KHÔNG được gửi lần nữa. Kiểm tra trên MISA; nếu thật sự cần lập thêm một chứng từ giống hệt thì gọi lại để xem trước mới." };
+    if (own) who().remember(body.voucher.map((v) => ({ id: v.org_refid, loai: v.voucher_type, so: v.refno || v.refno_finance || v.org_refno })));
     audit.noi_dung = summarizeWrite(body); // body cuoi cung, sau khi da tu dien chi nhanh va ma cong ty
     calls.getStore().log({ su_kien: "gui_lenh_ghi" }); // khong ghi duoc nhat ky thi khong gui
   }
   // Lenh ghi: tinh truoc khi gui. Neu tinh sau, quan tri khoa nguoi nay dung luc MISA dang xu ly se lam lenh DA GUI bi bao la chua thuc hien.
   const hideWrite = read ? null : who()?.filters(code);
   // Chi lenh DOC moi duoc tu thu lai khi loi mang/429/5xx; lenh ghi khong bao gio tu gui lai (tranh trung).
-  const res = await request(m, `${PRODUCTS[code].base}${p}${qs}`, { headers: H, body: m === "GET" ? undefined : body, retry: read });
+  const send = (q, b) => request(m, `${PRODUCTS[code].base}${p}${qsOf(q)}`, { headers: H, body: m === "GET" ? undefined : b, retry: read });
+  if (read) await narrowed?.check?.(crmGet);
+  const res = narrowed?.pages ? await readPages(narrowed.pages, (x) => send(x.query ?? query, x.body ?? body)) : await send(query, body);
   const data = deepUnwrap(res.data);
   audit.http = res.status;
   const hide = internal ? null : hideWrite ?? who()?.filters(code);
   // Lenh doc cua nguoi bi gioi han: kiem lai theo gioi han hien tai roi loc tung dong, khong tin bo loc cua MISA.
-  const inScope = read && !internal ? who()?.narrow({ code, path: filledSync, body, read })?.show(data) : sending ? sending.show(data) : null;
+  const inScope = read && !internal ? who()?.narrow({ ...base, body, query })?.show(data, { http: res.status, het: res.het, loi: res.loi, read: res.read }) : sending ? sending.show(data) : null;
   if (inScope?.bo) audit.so_dong_da_bo = inScope.bo;
   const allowed = inScope ? inScope.response : data;
   const shown = hide?.gia ? hidePrices(allowed, code === "AMISCRM") : allowed;
-  const out = { product: code, method: m, path: p, http_status: res.status, response: hide?.luong ? hideSalary(shown) : shown, gioi_han: inScope?.note };
+  const out = { product: code, method: m, path: p, http_status: inScope?.http ?? res.status, response: hide?.luong ? hideSalary(shown) : shown, gioi_han: inScope?.note };
   if (own) out.org_refid = body.voucher.map((v) => v.org_refid);
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";

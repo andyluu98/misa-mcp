@@ -106,6 +106,7 @@ const VOUCHER_TYPE = {
 // Trong mot chung tu, `reftype` va cac khoi con (in_outward, sa_invoice...) cung noi len loai chung tu:
 // chi nhan dung cac ma va khoi con ma tai lieu MISA ghi cho loai do (phieu xuat kho khong mang ma ban hang).
 const SCHEMA = JSON.parse(fs.readFileSync(new URL("./amiskt-schema.json", import.meta.url), "utf8"));
+export const voucherTitle = (type) => Object.values(SCHEMA.vouchers).find((v) => String(v.voucher_type) === String(type))?.title;
 const codesOf = (fields) => [...((fields || []).find((f) => f.name === "reftype")?.desc || "").matchAll(/^\s*(\d{3,4})\s*:/gm)].map((m) => m[1]);
 // voucher_type -> { ref: ma reftype hop le, sub: Map(khoi con -> ma reftype hop le trong khoi do) }
 const VOUCHER_RULE = new Map(Object.values(SCHEMA.vouchers).map((v) => [String(v.voucher_type), {
