@@ -9,7 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { env, allowWrite } from "./config.js";
-import { createServer } from "./index.js";
+import { createServer, surviveErrors, siteName } from "./index.js";
 import { UserStore, Principal, dataDir } from "./users.js";
 import { AuditLog } from "./audit.js";
 import { OAuthProvider, redirectAllowed } from "./oauth.js";
@@ -59,10 +59,11 @@ function page(res, status, title, inner, head = "") {
     "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   }).send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head}<title>${esc(title)}</title><style nonce="${nonce}">${CSS}</style></head><body><main><h1>${esc(title)}</h1>${inner}</main></body></html>`);
 }
-function loginPage(res, { id, client, redirectUri, error, status = 200 }) {
+function loginPage(res, { id, client, redirectUri, error, status = 200 }, site) {
   const to = new URL(redirectUri);
   page(res, status, "Kết nối với dữ liệu MISA", `
-<p>Ứng dụng <b>${esc(client.client_name)}</b> muốn làm việc với dữ liệu MISA của công ty theo quyền của anh/chị. Sau khi đồng ý, trình duyệt chuyển về <b>${LOCAL.has(to.hostname) ? "ứng dụng trên máy tính này" : esc(to.host)}</b>.</p>
+<p>Công ty: <b>${esc(siteName(site))}</b></p>
+<p>Ứng dụng <b>${esc(client.client_name)}</b> muốn làm việc với dữ liệu MISA của công ty này theo quyền của anh/chị. Sau khi đồng ý, trình duyệt chuyển về <b>${LOCAL.has(to.hostname) ? "ứng dụng trên máy tính này" : esc(to.host)}</b>.</p>
 ${error ? `<p class="loi" role="alert">${esc(error)}</p>` : ""}
 <form method="post" action="/dang-nhap"><input type="hidden" name="phien" value="${esc(id)}">
 <label for="ma">Mã cá nhân do quản trị công ty cấp</label>
@@ -76,7 +77,9 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
   store.data(); store.roles(); // tep hong thi bao ngay luc khoi dong
   const audit = new AuditLog(dir);
   const mcpUrl = new URL("/mcp", cfg.publicUrl);
-  const provider = new OAuthProvider({ store, resource: mcpUrl, extraRedirects: cfg.extraRedirects, showLogin: loginPage });
+  const site = { ten_mien: cfg.publicUrl.host, ten: env("MISA_TEN_CONG_TY", "").replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ").trim().slice(0, 100) };
+  const showLogin = (res, view) => loginPage(res, view, site);
+  const provider = new OAuthProvider({ store, resource: mcpUrl, extraRedirects: cfg.extraRedirects, showLogin });
   const sessions = new Map(); // id phien MCP -> { user, transport, server, last, busy }
   // Nhap sai: 10 lan / 15 phut / IP. Chi chan nguoi nhap SAI; dong nghiep cung mang van phong nhap dung ma van vao duoc.
   const loginFails = new Counter(10, 15 * 60e3);
@@ -116,10 +119,10 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     if (!user) {
       if (loginFails.hit(req.ip)) {
         res.set("Retry-After", String(loginFails.wait(req.ip)));
-        return loginPage(res, { ...view, status: 429, error: "Nhập sai quá nhiều lần. Vui lòng kiểm tra lại mã với quản trị công ty." });
+        return showLogin(res, { ...view, status: 429, error: "Nhập sai quá nhiều lần. Vui lòng kiểm tra lại mã với quản trị công ty." });
       }
       audit.tryWrite({ su_kien: "dang_nhap_sai", ip: req.ip });
-      return loginPage(res, { ...view, status: 401, error: "Mã không đúng, đã hết hạn hoặc đã bị khóa." });
+      return showLogin(res, { ...view, status: 401, error: "Mã không đúng, đã hết hạn hoặc đã bị khóa." });
     }
     const to = provider.finishLogin(req.body.phien, user);
     audit.tryWrite({ su_kien: "dang_nhap", nguoi: user.id, ip: req.ip, ung_dung: p.client.client_name });
@@ -153,7 +156,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     const mine = [...sessions].filter(([, s]) => s.user === user).sort((a, b) => a[1].last - b[1].last);
     if (mine.length >= 10) close(mine[0][0]);
     if (sessions.size >= 500) return null;
-    const server = createServer({ principal: new Principal(store, user), log: (r) => audit.write(r) });
+    const server = createServer({ principal: new Principal(store, user), log: (r) => audit.write(r), site });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
       onsessioninitialized: (sid) => { sessions.set(sid, { user, transport, server, last: Date.now(), busy: 0 }); },
@@ -207,6 +210,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
 export async function startServer(cfg = serverConfig(), opts) {
   const ctx = buildApp(cfg, opts);
   const http = await new Promise((ok, bad) => { const s = ctx.app.listen(cfg.port, cfg.host, () => ok(s)); s.once("error", bad); });
+  surviveErrors();
   http.headersTimeout = 15e3;
   http.requestTimeout = 60e3;
   http.maxConnections = 1000;

@@ -67,6 +67,20 @@ test("thu hep thi lam ngay; mo rong va bo gioi han phai xac nhan; dat lai duoc k
   assert.equal((await cmd("gioi-han", u.id, "--kho", "KHO_A")).code, 2);
   assert.equal((await cmd("gioi-han", u.id, "--kho", "KHO_A", "--xac-nhan")).code, 0);
 });
+test("them chi nhanh cho nguoi chi gioi han kho: la mo rong khi vai tro hoac quyen them co cong no, khong thi lam ngay", async () => {
+  const a = S.add("ke-toan-vien"), b = S.add("thu-kho"), c = S.add("thu-kho");
+  S.store.grant(c.id, { hanh_dong: "xem", nghiep_vu: "cong_no", het_han: new Date(Date.now() + 864e5).toISOString() });
+  for (const u of [a, b, c]) assert.equal((await cmd("gioi-han", u.id, "--kho", "KHO_A")).code, 0);
+  for (const u of [a, c]) { const r = await cmd("gioi-han", u.id, "--kho", "KHO_A", "--chi-nhanh", "CN1"); assert.equal(r.code, 2); assert.match(r.text, /công nợ/); assert.equal(gh(u.id).chi_nhanh, undefined); }
+  assert.equal((await cmd("gioi-han", b.id, "--kho", "KHO_A", "--chi-nhanh", "CN1")).code, 0);
+  assert.equal((await cmd("gioi-han", a.id, "--kho", "KHO_A", "--chi-nhanh", "CN1", "--xac-nhan")).code, 0);
+});
+test("ban ghi co truong la: kiem-tra bao loi va neu ten truong; ds, ai-duoc khong coi la dang mo", async () => {
+  const u = S.add("thu-kho"); S.store.edit(u.id, (x) => { x.gioihan = {}; });
+  const r = await cmd("kiem-tra"); assert.equal(r.code, 1); assert.match(r.text, new RegExp(`CHƯA ĐẠT ${u.id} .*gioihan`));
+  assert.match((await cmd("ds")).text, new RegExp(`${u.id} .*bị chặn`)); assert.ok(!(await cmd("ai-duoc", "ghi", "ct_kho")).text.includes(`${u.id} `));
+  S.store.edit(u.id, (x) => { delete x.gioihan; });
+});
 test("doi vai tro, khoa, cap lai ma giu nguyen gioi han va noi ro", async () => {
   const u = S.add("thu-kho"); await cmd("gioi-han", u.id, "--kho", "KHO_A");
   const r = await cmd("doi-vai-tro", u.id, "ke-toan-truong");

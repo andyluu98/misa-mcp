@@ -194,6 +194,7 @@ test("dang nhap don dap: nguoi da tung dang nhap khong bi day ung dung ra; token
   assert.ok(await S.provider.exchangeRefreshToken(L.client, c.refresh_token));
   S.provider.db.tokens = {}; // ca ky nghi khong ai dung
   for (let i = 0; i < 600; i++) S.provider.register({ client_id: `rac2-${i}`, client_id_issued_at: 9e9, redirect_uris: [CB] });
+  await new Promise((ok) => setTimeout(ok, 100)); // vong lap tren chiem may qua 5 giay: cho fetch nhan ra ket noi cu da bi may chu dong
   assert.ok((await openLogin(L.client, pkce())).phien);
 });
 test("gop nhieu lenh trong mot yeu cau (batch) bi tu choi", async () => {

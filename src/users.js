@@ -48,6 +48,10 @@ function cachedReader(parse) {
 
 const ID_RE = /^[a-z0-9]{2,20}$/;
 export const CODE_RE = /^misa_([a-z0-9]{2,20})_([A-Za-z0-9_-]{43})$/;
+// Truong phan mem nay hieu. Truong la = go nham (vd "gioihan") hoac cua phien ban moi hon: co the la mot rang buoc ma ta khong thi hanh,
+// nen chan dung nguoi do (xem why), khong lang le bo qua.
+const KNOWN = ["id", "ten", "vai_tro", "ma_bam", "het_han", "khoa", "phien_ban", "tao_luc", "quyen_them", "gioi_han"];
+export const strangeKeys = (u) => Object.keys(u).filter((k) => !KNOWN.includes(k));
 const EMPTY = () => ({ ngat_toan_bo: false, vai_tro_rieng: false, nhan_vien: [] });
 function parseUsers(file, exists) {
   if (!exists) return EMPTY();
@@ -127,6 +131,7 @@ export class UserStore {
     if (u.khoa) return "Tài khoản đã bị khóa.";
     if (!(Date.parse(u.het_han) > Date.now())) return "Mã cá nhân đã hết hạn.";
     if (!Object.prototype.hasOwnProperty.call(this.roles(), u.vai_tro)) return "Vai trò của tài khoản không còn tồn tại.";
+    if (strangeKeys(u).length) return "Bản ghi của tài khoản có trường mà phần mềm không hiểu nên tài khoản tạm bị chặn.";
     try { limitOf(u); } catch { return LIMIT_BROKEN; }
     return null;
   }
