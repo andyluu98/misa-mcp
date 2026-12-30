@@ -495,5 +495,6 @@ export function run(argv, store = new UserStore(dataDir())) {
 const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
 if (isMain()) {
   process.umask(0o077);
+  process.stdout.on("error", (e) => process.exit(e.code === "EPIPE" ? 0 : 1)); // quan tri noi lenh voi head, less roi dong som
   try { process.exitCode = await run(process.argv.slice(2)); } catch (e) { process.stderr.write(`LỖI: ${e.message}\n`); process.exitCode = 1; }
 }
