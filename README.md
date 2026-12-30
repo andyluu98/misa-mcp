@@ -115,7 +115,7 @@ claude mcp add misa --scope user -e MISA_ENV_FILE=/duong-dan/misa-mcp/.env -- no
 Khi nhiều nhân viên cùng sử dụng, cài MCP trên VPS của doanh nghiệp thay vì từng máy. API của MISA không phân quyền theo người dùng (MISA xác nhận ngày 29/12/2026), vì vậy MCP đảm nhiệm phần này:
 
 - Mã kết nối MISA chỉ nằm trên máy chủ; mỗi nhân viên có mã cá nhân riêng, khóa được ngay khi nghỉ việc.
-- Năm vai trò mẫu: giám đốc, kế toán trưởng, kế toán viên, thủ kho, kinh doanh. Doanh nghiệp thêm, sửa vai trò bằng lệnh có bước xem trước; cấp thêm chức năng cho riêng một người theo thời hạn, hết hạn tự thu hồi; giới hạn từng nhân viên theo kho, chi nhánh.
+- Năm vai trò mẫu: giám đốc, kế toán trưởng, kế toán viên, thủ kho, kinh doanh. Doanh nghiệp thêm, sửa vai trò bằng lệnh có bước xem trước; cấp thêm chức năng cho riêng một người theo thời hạn, hết hạn tự thu hồi; giới hạn từng nhân viên theo kho, chi nhánh, người phụ trách trên CRM.
 - Nhật ký ghi rõ người thực hiện, thời điểm, lệnh được phép hay bị chặn, và lịch sử thay đổi quyền.
 - Script cài đặt kèm HTTPS, tường lửa, chống dò mật khẩu và lệnh tự kiểm tra an toàn.
 - Một máy chủ phục vụ được nhiều công ty (nhiều mã số thuế): mỗi công ty một tên miền, một tài khoản hệ thống, một bộ cấu hình, nhân viên và nhật ký tách riêng.
@@ -135,7 +135,7 @@ sudo misa-quan-ly --cong-ty congtyb thu-ket-noi
 
 Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
 
-Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho gửi qua API được MISA xác nhận đã nhận nhưng chưa thấy trong AMIS Kế toán dùng thử.
+Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho và chứng từ bán dịch vụ gửi qua API đã được lập và ghi sổ trên AMIS Kế toán dùng thử. Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng.
 
 Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
 
@@ -158,8 +158,9 @@ Trên máy cá nhân, mỗi doanh nghiệp dùng một tệp `.env` riêng và m
   - Tự điền `org_company_code` và `branch_id` nếu thiếu. Với chứng từ, `branch_id` phải lấy từ cấu hình `AMISKT_BRANCH_ID` (hoặc `ASP_BRANCH_ID`), không tự đoán, để tránh ghi nhầm chi nhánh. Với danh mục, nếu chưa cấu hình thì lấy đơn vị gốc trong Cơ cấu tổ chức và ghi rõ trong bản xem trước. Kiểm thử thực tế cho thấy bản ghi thiếu `branch_id` bị bỏ qua và không có thông báo lỗi.
   - Bản xem trước có mục `validation`: kiểm tra trường bắt buộc, kiểu dữ liệu và khớp tổng tiền theo tài liệu MISA cho 19 loại chứng từ và 9 loại danh mục (`src/amiskt-validate.js`, sinh từ tài liệu bằng `scripts/build-amiskt-schema.py`). Hiện chỉ cảnh báo, chưa chặn lệnh ghi.
   - Sau khi ghi danh mục (đối tượng, vật tư hàng hóa, kho, đơn vị tính, tài khoản ngân hàng, công trình), MCP so sánh với dữ liệu trước khi ghi rồi đọc lại, trả `verification` cho biết bản ghi mới đã vào AMIS hay chưa. AMIS có thể tự cấp mã nội bộ mới nên việc đối chiếu dựa trên mã và tên nghiệp vụ.
-  - Với chứng từ: AMIS không có API đọc lại, MCP trả cảnh báo; cần đối chiếu qua callback hoặc trên giao diện AMIS.
-- Lỗi chi tiết của lệnh ghi chỉ được MISA trả về địa chỉ callback (webhook) khai báo trong trang ứng dụng trên MISA Developer, sau khi MISA phê duyệt. Khi chưa có webhook được duyệt, `amiskt_callback_results` thường trả rỗng; kết quả rỗng không đồng nghĩa ghi thành công. Khuyến nghị đăng ký webhook trước khi đẩy chứng từ.
+  - Với chứng từ: AMIS không có API đọc lại, MCP trả cảnh báo; chứng từ nằm ở màn hình **Đề nghị lập chứng từ kế toán**, kế toán lập chứng từ và ghi sổ thì mới vào tồn kho, công nợ ([các bước](trien-khai/01_huong-dan-quan-tri.md#đưa-chứng-từ-vào-sổ)).
+- Lỗi chi tiết của lệnh ghi chỉ được MISA trả về địa chỉ callback (webhook) khai báo trong trang ứng dụng trên MISA Developer, sau khi MISA phê duyệt. Khi chưa có webhook được duyệt, `amiskt_callback_results` thường trả rỗng; kết quả rỗng không đồng nghĩa thành công hay thất bại; đối chiếu tại màn hình Đề nghị lập chứng từ kế toán.
+- Dòng hàng hóa phải có số lượng theo đơn vị chính (`main_quantity`). Thiếu trường này, MISA vẫn nhận và ghi sổ nhưng số lượng tồn kho không thay đổi. MCP tự tính từ danh mục hàng hóa và từ chối gửi khi không tính được.
 - Một số API giới hạn 10 lần gọi mỗi phút (meInvoice, WeSign); MCP tự giãn nhịp gọi trong phạm vi một tiến trình.
 - Một số mục trong danh mục không gọi được qua MCP và được đánh dấu `callable: false`: đặc tả callback phía đối tác (`/route_callback`), ký XML trên máy cục bộ (`{computerName}:12019/api/SignXML`) và trang mô tả mã lỗi WeSign.
 - Token AMIS Kế toán có hiệu lực 24 giờ, ASP 12 giờ, meInvoice luồng phát hành 14 ngày; MCP tự lấy lại.

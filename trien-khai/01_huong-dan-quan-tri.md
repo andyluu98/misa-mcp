@@ -167,21 +167,36 @@ sudo misa-quan-ly thu-quyen nv003
 
 Quyền thêm luôn có hạn, tối đa 366 ngày, tự hết vào cuối ngày cuối cùng và mất ngay khi đổi vai trò. Quyền phát hành hóa đơn, ký số, gửi tài liệu ký và mọi quyền xóa cần thêm `--xac-nhan`. Hệ thống chỉ có quyền thêm, không có quyền bớt cho riêng một người: khi cần bớt, tạo vai trò mới bằng `them-vai-tro ... --bot-ghi` rồi chuyển người đó sang.
 
-### Giới hạn theo kho và chi nhánh
+### Giới hạn theo kho, chi nhánh và người phụ trách
 
 ```bash
 sudo misa-quan-ly kho
 sudo misa-quan-ly gioi-han nv001 --kho KHO_A,KHO_B --chi-nhanh CN1
+sudo misa-quan-ly gioi-han nv005 --phu-trach "Nguyễn Văn An"
+sudo misa-quan-ly gioi-han nv001 --cho-xem doi_tuong --xac-nhan
 sudo misa-quan-ly bo-gioi-han nv001 --xac-nhan
 ```
+
+| Tùy chọn | Phạm vi |
+|---|---|
+| `--kho` | Kho trên AMIS Kế toán được xem và lập phiếu |
+| `--chi-nhanh` | Chi nhánh được xem công nợ, tồn kho và lập chứng từ |
+| `--phu-trach` | Người phụ trách trên CRM; nhiều tên cách nhau bằng dấu phẩy, dùng cho trưởng nhóm |
+| `--kho-crm` | Kho trên CRM (CRM có danh sách kho riêng) |
+| `--cho-xem` | Nghiệp vụ được xem số liệu của toàn công ty |
+
+Nội dung không nêu trong lệnh được giữ nguyên; ghi `khong` để bỏ một nội dung, ví dụ `--chi-nhanh khong`.
 
 `kho` liệt kê mã kho và mã chi nhánh lấy từ MISA. Giới hạn được đặt cho từng nhân viên và chỉ thu hẹp quyền của vai trò. Người bị giới hạn chỉ được:
 
 - Tra cứu hàng hóa, đơn vị tính, tài khoản kế toán, tồn kho của các kho được giao.
 - Lập phiếu nhập, xuất, chuyển, kiểm kê trong các kho được giao; mọi dòng phải ghi rõ kho, phiếu chuyển phải có cả kho xuất và kho nhập thuộc phạm vi.
-- Tra cứu công nợ của chi nhánh được giao, khi vai trò có quyền xem công nợ và đã đặt `--chi-nhanh`.
+- Tra cứu công nợ và lập chứng từ mua, bán, thu, chi của chi nhánh được giao, khi đã đặt `--chi-nhanh` và vai trò cho phép.
+- Xem kết quả xử lý của các chứng từ do chính mình gửi, khi vai trò có quyền `ket_qua_ghi`.
 
-Các chức năng khác bị chặn vì dữ liệu của MISA không tách được theo kho. Máy chủ ép kho vào lệnh gửi tới MISA, sau đó kiểm tra lại từng dòng trả về; dòng không xác định được kho thì không hiển thị.
+Các chức năng khác bị chặn vì dữ liệu của MISA không tách được theo kho. Khi công việc yêu cầu, quản trị mở từng nghiệp vụ bằng `--cho-xem`: nhân viên xem được số liệu của **toàn công ty** đối với nghiệp vụ đó. Ví dụ, thủ kho lập phiếu nhập cần `doi_tuong` để tra mã nhà cung cấp. Máy chủ ép kho vào lệnh gửi tới MISA, sau đó kiểm tra lại từng dòng trả về; dòng không xác định được kho thì không hiển thị.
+
+**Giới hạn trên CRM.** Nhân viên chỉ xem, sửa, xóa được khách hàng, liên hệ, đơn hàng do người trong `--phu-trach` phụ trách; bản ghi mới được tự gán người phụ trách. Tên phải trùng khớp với tên trên CRM; lệnh `thu-ket-noi` liệt kê các tên hiện có. CRM chỉ ghi nhận người phụ trách bằng tên, vì vậy hai người dùng không được trùng tên và phải chạy lại lệnh khi đổi tên. Nhân viên kinh doanh chưa đặt `--phu-trach` xem được toàn bộ khách hàng.
 
 Đối với nhân viên mới, đặt giới hạn trước khi bàn giao mã cá nhân. Mở rộng hoặc bỏ giới hạn cần `--xac-nhan`. Khi đổi vai trò, giới hạn được giữ nguyên. Khi đổi mã kho trên MISA, chạy lại lệnh `gioi-han` cho những người được giao kho đó; trong lúc chưa cập nhật, hệ thống không cho người đó lập phiếu. Trước khi quay về phiên bản phần mềm chưa có chức năng này, phải khóa các tài khoản đang bị giới hạn vì phiên bản cũ không đọc được giới hạn.
 
@@ -200,7 +215,7 @@ Khi cấp quyền và khi chạy `kiem-tra`, hệ thống cảnh báo trường 
 
 ### Giới hạn cần biết
 
-- Giới hạn theo kho, chi nhánh áp dụng cho dữ liệu kho và công nợ. Dữ liệu trên CRM chưa chia theo người phụ trách: nhân viên kinh doanh xem được toàn bộ khách hàng trên CRM.
+- Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng. Trước khi giao cho bộ phận kinh doanh, đăng nhập bằng mã của một nhân viên và đối chiếu danh sách khách hàng với CRM.
 - MISA không có API đọc lại chứng từ đã ghi, nên không thể cấp quyền "xem chứng từ".
 - Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 8.
 - Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh. Hóa đơn điện tử meInvoice không thuộc phạm vi ẩn giá; tệp hóa đơn đầu vào (PDF, ZIP) bị chặn tải với vai trò ẩn giá.
@@ -214,12 +229,24 @@ Công tắc ghi áp dụng cho toàn công ty. Thực hiện lần lượt, ngo�
 1. Chạy `sudo misa-quan-ly thu-ket-noi`, chép `branch_id` của đơn vị hạch toán vào `AMISKT_BRANCH_ID` trong `/etc/misa-mcp/misa.env`. Thiếu giá trị này, chứng từ không ghi chi nhánh sẽ bị từ chối.
 2. Chạy `sudo misa-quan-ly ds`. Người chưa được phép ghi thì chuyển sang một vai trò chỉ xem trước khi bật, ví dụ tạo bằng `them-vai-tro ke-toan-chi-xem "Kế toán chỉ xem" --giong ke-toan-vien --bot-ghi tat-ca --xac-nhan`.
 3. Đặt `MISA_ALLOW_WRITE=1`, khởi động lại dịch vụ.
-4. Kế toán trưởng tạo thử một đơn vị tính, sau đó một chứng từ giá trị nhỏ, rồi đối chiếu trên AMIS Kế toán. MISA xử lý chứng từ theo hàng đợi: thông báo thành công chỉ có nghĩa là đã nhận.
+4. Kế toán trưởng tạo thử một đơn vị tính, sau đó một chứng từ giá trị nhỏ, rồi đưa chứng từ vào sổ theo hướng dẫn bên dưới và đối chiếu số lượng, giá trị tồn kho.
 5. Triển khai lần lượt cho từng bộ phận. Thủ kho lập phiếu cần mã đối tượng, tài khoản và kết quả xử lý:
    `sudo misa-quan-ly sua-vai-tro thu-kho --them-xem doi_tuong,tai_khoan,ket_qua_ghi --xac-nhan`.
    Phiếu kiểm kê yêu cầu giá trị sổ sách nên giao cho kế toán.
 
-Kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử: danh mục tạo qua API xuất hiện trong phần mềm sau khoảng một phút; phiếu nhập kho gửi qua API được MISA xác nhận đã nhận nhưng chưa thấy trong danh sách chứng từ. Vì vậy bước 4 là bắt buộc: chỉ triển khai cho nhân viên khi chứng từ thử đã xuất hiện trên AMIS Kế toán.
+### Đưa chứng từ vào sổ
+
+Chứng từ do nhân viên gửi chưa vào sổ ngay. AMIS Kế toán lưu thành đề nghị, kế toán kiểm tra và quyết định:
+
+1. Mở danh sách chứng từ của phân hệ, ví dụ **Kho > Nhập kho** hoặc **Bán hàng > Bán hàng**.
+2. Bấm nút ba chấm cạnh nút **Thêm**, chọn **Sinh chứng từ từ đề nghị lập CT kế toán**.
+3. Chọn khoảng ngày, bấm **Lấy dữ liệu**.
+4. Kiểm tra từng đề nghị, bấm **Lập CT kế toán**. Có thể chọn nhiều đề nghị để lập cùng lúc.
+5. Mở chứng từ vừa lập, bấm **Ghi sổ**. Tồn kho và công nợ chỉ thay đổi sau bước này.
+
+Không gửi lại chứng từ khi chưa thấy trong danh sách chứng từ: gửi lại tạo ra hai đề nghị trùng nhau. Danh mục (kho, hàng hóa, khách hàng) vào phần mềm sau khoảng một phút, không cần thao tác này.
+
+Quy trình đã được kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử với phiếu nhập kho và chứng từ bán dịch vụ. Các loại chứng từ khác cần chạy thử trước khi triển khai.
 
 Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
 

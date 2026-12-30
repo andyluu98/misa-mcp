@@ -46,6 +46,8 @@ Khi Claude hỏi quyền dùng công cụ, chỉ chọn "luôn cho phép" với 
 
 Khi yêu cầu thay đổi dữ liệu, Claude hiển thị nội dung sẽ gửi. Đọc kỹ loại chứng từ, số lượng, số tiền rồi mới đồng ý. Mỗi thao tác được ghi nhật ký theo tên người thực hiện.
 
+Chứng từ đã gửi được chuyển thành đề nghị trên AMIS Kế toán và chỉ vào sổ khi kế toán lập chứng từ, ghi sổ. Tồn kho và công nợ chưa thay đổi ngay sau khi gửi. Không gửi lại; cần kiểm tra thì hỏi kế toán.
+
 ## 4. Khi gặp lỗi
 
 | Thông báo | Ý nghĩa và cách xử lý |
@@ -54,6 +56,7 @@ Khi yêu cầu thay đổi dữ liệu, Claude hiển thị nội dung sẽ gử
 | Mã không đúng, đã hết hạn hoặc đã bị khóa | Kiểm tra đã chép đủ mã; nếu vẫn lỗi, đề nghị quản trị cấp lại |
 | Nhập sai quá nhiều lần | Kiểm tra lại mã với quản trị; mã đúng vẫn đăng nhập được ngay |
 | Phiên đăng nhập đã hết hạn | Quay lại Claude và chọn **Connect** từ đầu |
+| Tài khoản bị giới hạn theo kho, chi nhánh | Dữ liệu nằm ngoài kho, chi nhánh hoặc khách hàng được giao. Liên hệ quản trị nếu công việc yêu cầu |
 | MCP đang ở chế độ chỉ đọc | Công ty chưa bật quyền ghi dữ liệu |
 
 Nếu trang đăng nhập mở ra từ đường dẫn do người khác gửi, không nhập mã và báo ngay cho quản trị. Khi nghi ngờ mã bị lộ, đề nghị quản trị cấp lại mã mới.
