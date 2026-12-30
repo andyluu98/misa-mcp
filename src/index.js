@@ -16,6 +16,9 @@ import { validateAmisktWrite } from "./amiskt-validate.js";
 import { PermissionError, hidePrices, hideSalary } from "./permissions.js";
 import { summarizeWrite } from "./audit.js";
 import { rowsOf } from "./limits-crm.js";
+import { crmFields, crmOutcome } from "./crm-validate.js";
+import { aspFields } from "./asp-validate.js";
+import { checkCrmAsp } from "./write-check.js";
 
 // Ngu canh cua lenh dang chay: { server, principal, audit, extra, log, site }. Che do may ca nhan (stdio): principal = undefined.
 const calls = new AsyncLocalStorage();
@@ -351,7 +354,7 @@ export async function readPages({ count, make, fromZero }, send) {
 async function crmGet(path, query) {
   const r = await callMisa({ product: "AMISCRM", method: "GET", path, query }, { internal: true });
   const rows = r.http_status === 200 ? rowsOf(r.response) : null, d = r.response;
-  return { rows, trong: rows?.length === 0 && Array.isArray(d.data ?? d.Data) && [true, "true"].includes(d.success ?? d.Success) };
+  return { http: r.http_status, d, rows, trong: rows?.length === 0 && Array.isArray(d.data ?? d.Data) && [true, "true"].includes(d.success ?? d.Success) };
 }
 
 // ---- Danh muc kho hien tai tren MISA ----
@@ -361,7 +364,7 @@ export const PLACE_LISTS = { AMISKT: { 3: "AMISKT:14", 6: "AMISKT:11", 8: "AMISK
 export async function readAllRows(id, data_type, ten, keyOf) {
   const seen = new Map();
   for (let skip = 0, page = 0; page < 100; page++) {
-    const res = await readEndpoint(id, { body: { data_type, skip, take: 200, last_sync_time: null, branch_id: null } }), d = res.response;
+    const res = await readEndpoint(id, { body: { data_type, skip, take: 200, last_sync_time: null, ...(id.startsWith("ASP:") ? {} : { branch_id: null }) } }), d = res.response;
     const rows = d?.Data ?? [];
     if (res.http_status !== 200 || [false, "false"].includes(d?.Success) || !Array.isArray(rows)) throw new Error(`Không đọc được danh mục ${ten} từ MISA (HTTP ${res.http_status}): ${clean(d?.ErrorMessage || d?._error || "dữ liệu không đúng dạng", 300)}`);
     const before = seen.size;
@@ -407,7 +410,7 @@ function text(obj) {
 // Doc danh muc AMIS Ke toan (dung cho lop bao ve ghi). Doc trang: skip/take.
 async function amisktReadDict(data_type, take = 200, skip = 0, product = "AMISKT") {
   // Lenh doc noi bo cua lop bao ve ghi (tim chi nhanh, doi chieu sau khi ghi): khong tinh vao quyen cua nhan vien.
-  const r = await callMisa({ product, method: "POST", path: `/${product.toLowerCase()}/v1/get_dictionary`, body: { data_type, skip, take, last_sync_time: null, branch_id: null } }, { internal: true });
+  const r = await callMisa({ product, method: "POST", path: `/${product.toLowerCase()}/v1/get_dictionary`, body: { data_type, skip, take, last_sync_time: null, ...(product === "ASP" ? {} : { branch_id: null }) } }, { internal: true }); // tai lieu ASP khong co branch_id
   // "Khong doc duoc" khac voi "danh muc trong": tra [] khi loi se lam lop bao ve tuong ban ghi chua co san
   // roi bao nham "da ghi thanh cong". Loi thi nem ra de noi goi khong ket luan.
   const { Success: ok, Data: d } = r.response && typeof r.response === "object" ? r.response : {};
@@ -441,6 +444,8 @@ const isScalar = (v) => v === null || ["string", "number", "boolean"].includes(t
 const PRIORITY = ["voucher_type", "dictionary_type", "org_refno", "refno", "account_object_code", "account_object_name", "inventory_item_code", "stock_code", "unit_name", "bank_account_number", "project_work_code",
   "buyerlegalname", "buyername", "buyertaxcode", "buyeremail", "taxcode", "customername", "invoiceno", "refid", "totalamount", "totalamountwithvat", "totalamountoc", "total_amount", "total_amount_oc", "total_sale_amount", "amount"];
 const MONEY_GENERIC = ["totalamount", "totalamountwithvat", "totalamountoc", "totalsaleamount", "totalvatamount", "total_amount", "total_amount_oc", "total_sale_amount", "total_vat_amount"];
+PRIORITY.push("id", "sale_order_no", "account_number", "contact_code", "product_code", "owner_name", "account_name", "contact_name", "product_name", "sale_order_amount", "quantity"); // AMIS CRM
+MONEY_GENERIC.push("sale_order_amount", "sale_order_amount_oc");
 const MAX_RECORDS = 200;
 const MAX_SUMMARY = 3000;
 const SPLIT_MSG = "Nội dung ghi quá lớn để hiển thị đầy đủ cho người duyệt (quá 200 bản ghi hoặc bản tóm tắt vượt 3000 ký tự). MCP từ chối hỏi và KHÔNG ghi. Hãy chia nhỏ thành nhiều lô (mỗi lô ít bản ghi, trường ngắn) rồi gọi lại từng lô.";
@@ -605,7 +610,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     await now?.check?.(checkWith(false));
     // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
-    const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
+    const validation = guarded && code === "AMISKT" ? amisktValidation(guardPath, body) : checkCrmAsp(code, m, filledSync, body);
     if (canElicit()) {
       const me = who()?.id;
       if (me && (waiting.get(me) || 0) >= MAX_WAITING) return { executed: false, error: `Đang có ${MAX_WAITING} yêu cầu ghi chờ người dùng xác nhận. Trả lời các yêu cầu đó trước rồi gửi tiếp. Lệnh KHÔNG được thực thi.` };
@@ -658,7 +663,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   // Token endpoint cua san pham chua cau hinh: bao loi than thien, khong goi mang.
   if (auth.isAuthPath(tpl) && !configured(code).ok) throw new Error(`Chưa cấu hình ${PRODUCTS[code].name}: thiếu ${configured(code).missing.join(", ")}. Bổ sung vào file .env hoặc biến môi trường của MCP rồi khởi động lại.`);
   const p = await fillPath(code, tpl, path_params);
-  const qsOf = (q) => (q && Object.keys(q).length ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString() : "");
+  const qsOf = (q) => (q && Object.keys(q).length ? "?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString().replace(/\+/g, "%20") : ""); // khoang trang la %20: dau + chi dung trong form
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
   let sending = null;
   if (!read && who()) {
@@ -684,7 +689,9 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const allowed = inScope ? inScope.response : data;
   const shown = hide?.gia ? hidePrices(allowed, code === "AMISCRM") : allowed;
   const out = { product: code, method: m, path: p, http_status: inScope?.http ?? res.status, response: hide?.luong ? hideSalary(shown) : shown, gioi_han: inScope?.note };
+  if (code === "AMISCRM" && !read && res.status) out.ket_qua_tung_dong = crmOutcome(m, p, body, out.response);
   if (own) out.org_refid = body.voucher.map((v) => v.org_refid);
+  if (!read && res.status === 0 && res.data?._rate_limited) return { ...out, executed: false, error: res.data._error }; // dung lai truoc khi goi mang
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng." + (guarded ? whereToLook(guardPath, body) : "");
@@ -785,7 +792,7 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
   const e = byId.get(id);
   if (!e) return { error: `Không có endpoint ${id}` };
   if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này${principal.limit() ? " hoặc không dùng được với tài khoản bị giới hạn theo kho, chi nhánh" : ""}.`);
-  return { ...e, kind: kindOf(e) };
+  return { ...e, kind: kindOf(e), ...(e.product === "AMISCRM" ? crmFields(e) : e.product === "ASP" ? aspFields(e) : undefined) };
 }));
 
 server.tool("misa_read_endpoint", "Đọc dữ liệu: gọi một API MISA loại ĐỌC theo endpoint id. Không gọi được API ghi. Ưu tiên công cụ này khi chỉ cần xem.", {

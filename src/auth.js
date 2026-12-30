@@ -265,6 +265,9 @@ async function botOrgLoad() {
   return cache.BOT_ORG;
 }
 
+function jwtExp(token) {
+  try { return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")).exp * 1000; } catch { return NaN; }
+}
 function crmAuth() {
   const c = fresh("AMISCRM");
   if (c) return c.headers;
@@ -276,10 +279,13 @@ async function crmLogin() {
     headers: { "api-key": key },
     body: { client_id: env("CRM_APP_ID"), client_secret: env("CRM_CONNECT_CODE") },
   });
-  const { token } = pickToken(res, "token", "access_token");
+  // Tai lieu: `data` la token, vi du o header la "Bearer eyJ...". Neu data da kem san chu Bearer thi bo di de khong lap.
+  const strip = (v) => (typeof v === "string" ? v.replace(/^\s*Bearer\s+/i, "") : v), o = res.data;
+  const { token } = pickToken(o && typeof o === "object" ? { ...res, data: { ...o, ...("data" in o ? { data: strip(o.data) } : {}) } } : res, "token", "access_token");
   if (!token) fail("AMIS CRM: không lấy được token, kiểm tra AppID và mã kết nối thiết lập trong CRM.", res);
   const scheme = env("CRM_AUTH_SCHEME", "Bearer");
-  cache.AMISCRM = { headers: { "api-key": key, Authorization: scheme ? `${scheme} ${token}` : token }, exp: Date.now() + 50 * MIN };
+  // Muc Authentication cua tai lieu: AppID dung cho header Clientid tren moi API nghiep vu. Tai lieu khong ghi han token: doc trong chinh token (JWT), khong co thi 50 phut.
+  cache.AMISCRM = { headers: { "api-key": key, Clientid: env("CRM_APP_ID"), Authorization: scheme ? `${scheme} ${token}` : token }, exp: expiry(jwtExp(token), 50 * MIN) };
   return cache.AMISCRM.headers;
 }
 

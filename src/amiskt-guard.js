@@ -127,7 +127,7 @@ export function voucherReceipt(pathname, body) {
       'Mở chứng từ vừa lập, kiểm tra số lượng, số tiền rồi bấm "Ghi sổ". Sau bước này tồn kho, công nợ mới thay đổi.',
     ],
     khong_gui_lai: "KHÔNG gửi lại chứng từ này khi chưa thấy trong danh sách chứng từ: gửi lại sẽ tạo hai đề nghị trùng nhau. Tìm trong màn hình đề nghị trước.",
-    callback: "amiskt_callback_results trả rỗng không có nghĩa là hỏng: kết quả này vẫn rỗng cả khi chứng từ đã được lập xong.",
+    callback: isAsp(pathname) ? "MISA ASP không có API đọc kết quả xử lý: MISA chỉ gửi kết quả về địa chỉ callback đã đăng ký. Kiểm tra trên màn hình đề nghị." : "amiskt_callback_results trả rỗng không có nghĩa là hỏng: kết quả này vẫn rỗng cả khi chứng từ đã được lập xong.",
   };
 }
 // Lenh ghi chung tu khong ro ket qua (loi mang): chi cho tim truoc khi nghi toi gui lai.

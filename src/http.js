@@ -2,6 +2,7 @@
 // Luu y: stdout la kenh MCP stdio, khong bao gio console.log o day (chi dung stderr neu can).
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { secretValues } from "./config.js";
+import { beforeCall, afterCall, resetBlocks } from "./misa-block.js";
 
 // Node mac dinh chi cho 250 ms cho moi dia chi khi ten mien co ca IPv4 va IPv6. May chu khong co IPv6 ma rot mot goi tin
 // la bao ETIMEDOUT ngay (do that 30/12/2026: 7/190 lan hong; cho 5 giay: 0/188).
@@ -33,6 +34,7 @@ export function isOtpUrl(url) {
 }
 export function resetRateLimits() {
   hits.clear();
+  resetBlocks();
 }
 
 function rateLimited(wait, strict) {
@@ -83,7 +85,7 @@ export function setReauthHandler(fn) {
   reauthHandler = fn;
 }
 
-const TOKEN_ERR = /(invalid\s*token|token\s*(is\s*)?(expired|invalid|het\s*han)|expired\s*token|unauthori[sz]ed|InvalidToken|TokenExpired|het han token)/i;
+const TOKEN_ERR = /(invalid\s*(?:access\s*)?token|token\s*(is\s*)?(expired|invalid|het\s*han)|expired\s*token|unauthori[sz]ed|InvalidToken|InvalidAccessToken|TokenExpired|het han token)/i;
 export function looksLikeTokenError(status, data) {
   if (status === 401) return true;
   if (status === 500 && /^MS: Invalid request/i.test(String(data?._raw || ""))) return true; // AMIS Ke toan tra the nay khi token sai
@@ -157,13 +159,14 @@ export async function request(method, url, { headers = {}, body, timeoutMs = 600
   let reauthed = false;
   let out;
   for (let attempt = 1; ; attempt++) {
-    const limited = await throttle(url);
+    const limited = (await beforeCall(url, sleep)) || (await throttle(url));
     if (limited) {
       if (!out) return { status: 0, data: limited };
       break; // dang lap lai / lam moi token thi tra ket qua lan truoc
     }
     const r = await once(m, url, h, body, timeoutMs);
     out = { status: r.status, data: r.data };
+    if (afterCall(url, r.status, r.data)) break; // MISA bao qua luot goi hoac bi khoa: thu lai chi lam nang them
 
     // Het han token: lam moi 1 lan. 401 = MISA tu choi truoc khi xu ly nen an toan cho ca lenh ghi;
     // loi token trong than 200/400/403 chi thu lai voi lenh doc.

@@ -26,6 +26,7 @@ const TOL = 1; // sai so 1 VND khi doi chieu tong
 
 // voucher_type -> ma bang trong schema (sa_voucher...)
 const TYPE_TO_KEY = new Map(Object.entries(SCHEMA.vouchers).map(([k, v]) => [String(v.voucher_type), k])); // Map: khong dinh khoa prototype ("constructor"...)
+const KT = { vouchers: SCHEMA.vouchers, keys: TYPE_TO_KEY }; // MISA ASP dung cung luat voi bang truong rieng: asp-validate.js
 // Mot loai chung tu: ten goi va tai lieu co truong main_quantity o dong chi tiet hay khong. Loai la -> null.
 export function voucherSpec(voucher_type) {
   const v = SCHEMA.vouchers[TYPE_TO_KEY.get(String(voucher_type ?? "").trim())];
@@ -98,16 +99,16 @@ function checkObject(obj, fields, label, out, opts = {}) {
 
 const capped = (out) => out.errors.length + out.warnings.length >= MAX_MSGS;
 
-function checkVoucher(v, i, out, dupRefno) {
+function checkVoucher(v, i, out, dupRefno, spec) {
   const L = `Chứng từ #${i + 1}${v?.org_refno ? ` (${String(v.org_refno).replace(/[\x00-\x1F\x7F]/g, " ").slice(0, 60)})` : ""}`;
   if (!v || typeof v !== "object") return out.errors.push(`${L}: không phải đối tượng JSON.`);
-  const key = TYPE_TO_KEY.get(String(v.voucher_type));
+  const key = spec.keys.get(String(v.voucher_type));
   if (empty(v.voucher_type)) out.errors.push(`${L}: thiếu voucher_type.`);
   if (!key) {
-    if (!empty(v.voucher_type)) out.errors.push(`${L}: voucher_type ${JSON.stringify(v.voucher_type)} không có trong tài liệu API /save (hỗ trợ: ${[...TYPE_TO_KEY.keys()].join(", ")}).`);
+    if (!empty(v.voucher_type)) out.errors.push(`${L}: voucher_type ${JSON.stringify(v.voucher_type)} không có trong tài liệu API /save (hỗ trợ: ${[...spec.keys.keys()].join(", ")}).`);
     return;
   }
-  const S = SCHEMA.vouchers[key];
+  const S = spec.vouchers[key];
   const hdrFields = S.header.filter((f) => !f.type?.startsWith("List<"));
 
   // branch_id: AMIS bo qua am tham ban ghi thieu (kiem thu 12/2026); tai lieu cung danh dau x o header.
@@ -136,7 +137,7 @@ function checkVoucher(v, i, out, dupRefno) {
   if (key === "sa_voucher") {
     if (v.is_sale_with_outward === true) {
       if (!v.in_outward || typeof v.in_outward !== "object") out.errors.push(`${L}: is_sale_with_outward = true nhưng thiếu đối tượng in_outward (tài liệu: bắt buộc).`);
-      else checkObject(v.in_outward, S.sub.in_outward || [], `${L} › in_outward`, out, { strict: true });
+      else checkObject(v.in_outward, S.sub.in_outward || [], `${L} › in_outward`, out, { strict: spec === KT });
     } else if (v.in_outward) {
       out.warnings.push(`${L}: có in_outward nhưng is_sale_with_outward không phải true; AMIS có thể bỏ qua hoặc xung đột.`);
     }
@@ -174,7 +175,8 @@ function checkVoucher(v, i, out, dupRefno) {
     };
     checkObject(d, S.detail, DL, out, { severity: sev });
     // inventory_item_id/code: "nếu is_description = false thì không được bỏ trống" (ID_PAIRS da cho phep code)
-    if (!isDesc && empty(d.inventory_item_id) && empty(d.inventory_item_code)) {
+    // Thu, chi tien (1, 3, 4, 5): bang dong chi tiet khong co truong hang hoa nen khong doi.
+    if (!isDesc && S.detail.some((f) => f.name === "inventory_item_id") && empty(d.inventory_item_id) && empty(d.inventory_item_code)) {
       out.errors.push(`${DL}: is_description không phải true nhưng thiếu cả inventory_item_id lẫn inventory_item_code.`);
     }
     // vat_rate: vat_amount bat buoc khi co vat_rate; vat_rate = -3 -> other_vat_rate
@@ -252,10 +254,10 @@ function checkDictionary(item, i, out) {
   });
 }
 
-export function validateAmisktWrite(pathname, body) {
+export function validateAmisktWrite(pathname, body, spec = KT) {
   const out = { ok: true, errors: [], warnings: [] };
   const isDict = SAVE_DICT.test(pathname || "");
-  const isVoucher = SAVE_VOUCHER.test(pathname || "");
+  const isVoucher = spec !== KT || SAVE_VOUCHER.test(pathname || "");
   if (!isDict && !isVoucher) return out;
   if (!body || typeof body !== "object") {
     out.errors.push("Body không phải đối tượng JSON.");
@@ -269,7 +271,7 @@ export function validateAmisktWrite(pathname, body) {
     else if (isDict) { for (let i = 0; i < items.length && !capped(out); i++) checkDictionary(items[i], i, out); }
     else {
       const dup = new Set();
-      for (let i = 0; i < items.length && !capped(out); i++) checkVoucher(items[i], i, out, dup);
+      for (let i = 0; i < items.length && !capped(out); i++) checkVoucher(items[i], i, out, dup, spec);
     }
   }
   out.ok = out.errors.length === 0;

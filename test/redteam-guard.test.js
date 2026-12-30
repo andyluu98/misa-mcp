@@ -546,7 +546,7 @@ test("RT-32 ASP voi branch/org cau hinh duoc dien, xem truoc co org_company_code
   assert.equal(p.needs_confirmation, true);
   assert.equal(p.preview.body.voucher[0].branch_id, "BR-ASP");
   assert.ok(p.preview.body.org_company_code);
-  assert.deepEqual(p.validation, { skipped: "Chưa có bộ kiểm tra cho ASP" });
+  assert.equal(p.validation.ok, false); assert.match(p.validation.errors.join(" "), /thiếu detail/);
 });
 
 test("RT-33 duong dan /amiskt/v1/save gui qua san pham ASP (hoac nguoc lai) khong qua lop bao ve nhung van bat buoc token", async () => {

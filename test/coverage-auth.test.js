@@ -124,7 +124,7 @@ test("AMIS CRM: dang nhap, scheme Bearer mac dinh, scheme rong -> token tran, th
   await assert.rejects(() => auth.authHeaders("AMISCRM", "/amiscrm/v1/Customers"), /AMIS CRM: không lấy được token/);
   handler = (u) => (/amiscrm\/v1\/Account$/.test(u) ? ok({ token: tok(6) }) : null);
   const h = await auth.authHeaders("AMISCRM", "/amiscrm/v1/Customers");
-  assert.deepEqual(h, { "api-key": "crm-key-0001-abcdef", Authorization: `Bearer ${tok(6)}` });
+  assert.deepEqual(h, { "api-key": "crm-key-0001-abcdef", Clientid: "app1", Authorization: `Bearer ${tok(6)}` }); // Clientid: muc Authentication cua tai lieu CRM
   const req = hits.filter((x) => /amiscrm\/v1\/Account$/.test(x.url)).pop();
   assert.deepEqual(req.body, { client_id: "app1", client_secret: "connect-code-0001" });
 });
