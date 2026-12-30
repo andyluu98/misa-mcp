@@ -104,6 +104,8 @@ test("an gia mua, gia von nhung giu gia ban va so luong", () => {
   const v = hidePrices({ Data: [{ inventory_item_code: "H1", quantity: 5, unit_price: 9, sale_price1: 12, amount_balance: 45, nested: { main_unit_cost: 1, name: "x" } }] });
   assert.deepEqual(hidePrices({ a: '[{"unit_price":1,"n":2}]', b: '{hong "unit_price":5' }), { a: [{ n: 2 }], b: "[đã ẩn]" });
   assert.deepEqual(hidePrices({ a: JSON.stringify(JSON.stringify({ unit_price: 1, n: 2 })), b: '"ghi chú"' }), { a: { n: 2 }, b: '"ghi chú"' });
+  // Ten truong that cua AMIS Ke toan (doi chieu ngay 30/12/2026)
+  assert.deepEqual(hidePrices({ unit_price: 1, fixed_unit_price: 1, purchase_last_unit_price: 1, purchase_discount_rate: 1, discount_value: 1, inventory_item_cost_method: 1, purchase_description: "a", sale_price1: 2, minimum_stock: 3 }), { purchase_description: "a", sale_price1: 2, minimum_stock: 3 });
   assert.deepEqual(hidePrices({ purchased_price: 1, unit_cost: 2, price: 3, total: 4, buyer_name: "A" }, true), { price: 3, total: 4, buyer_name: "A" });
   assert.deepEqual(v, { Data: [{ inventory_item_code: "H1", quantity: 5, sale_price1: 12, nested: { name: "x" } }] });
 });

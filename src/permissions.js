@@ -318,7 +318,7 @@ export function authorizeCall(role, { code, method, path, matches, body, read, q
 
 // An truong gia mua, gia von, thanh tien trong du lieu AMIS Ke toan / ASP (gia ban van hien).
 // Tren CRM chi an gia mua, gia von vi don hang can gia ban va thanh tien.
-const PRICE = /(price|cost|amount|value|gia_?(mua|von|nhap))/i;
+const PRICE = /(price|cost|amount|value|purchase_discount|gia_?(mua|von|nhap))/i;
 const PRICE_OK = /sale_?price/i;
 const COST = /(purchas|cost|gia_?(mua|von|nhap)|import_?price)/i;
 const hiddenKey = (k, crm) => (crm ? COST.test(k) : PRICE.test(k) && !PRICE_OK.test(k));
