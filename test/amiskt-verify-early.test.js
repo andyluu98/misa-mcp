@@ -1,4 +1,5 @@
 // verifyWrite kiem tra som: dong ho gia (khong cho that), readDict gia (khong goi mang).
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";

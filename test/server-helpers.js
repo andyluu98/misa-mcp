@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { startStub, NO_ENV_FILE } from "./helpers.js";
+import { startStub, mustBeLocal, NO_ENV_FILE } from "./helpers.js";
 
 export const freePort = () => new Promise((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 export const BRANCH = "00000000-0000-4000-8000-000000000001";
@@ -23,6 +23,7 @@ export async function startAll({ write = true, env = {}, cfg = {} } = {}) {
     MEINVOICE_CLIENT_ID: "cid-hd", MEINVOICE_CLIENT_SECRET: "BI-MAT-hd-secret-1", MEINVOICE_TAXCODE: "0100000000", MEINVOICE_USERNAME: "u", MEINVOICE_PASSWORD: "BI-MAT-mat-khau-1",
     ...env,
   });
+  mustBeLocal((await import("../src/config.js")).BASE); // src da bi nap truoc do thi BASE van la MISA that
   const { startServer } = await import("../src/http-server.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "misa-mcp-test-"));
   const port = await freePort();

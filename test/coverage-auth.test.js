@@ -1,4 +1,5 @@
 // Phu kien hoi quy cho auth.js: tung san pham, single-flight, tu lam moi token (401) co chong vong lap, eSign/WeSign.
+import "./no-network.js";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

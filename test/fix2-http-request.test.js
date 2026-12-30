@@ -1,4 +1,5 @@
 // Vong 2: Content-Type duy nhat, throttle khong ngu qua 5s, API gui OTP (gioi han cung, khong tu lap lai). Offline, server cuc bo.
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

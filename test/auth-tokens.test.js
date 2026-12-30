@@ -1,5 +1,6 @@
 // Offline (stub HTTP): token that bai khong duoc cache (C3), danh sach duong dan xac thuc chinh xac (I2),
 // 2FA meInvoice: negative cache + trang thai theo luong (I11), nhieu don vi Xu ly hoa don (I12), han dung NaN (I10), mask token da cache (I8).
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

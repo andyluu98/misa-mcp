@@ -36,10 +36,11 @@ function onlyQuery(g, query, allowed) {
 }
 // Doc theo luot: luot p = 10 trang CRM lien tiep. Khong bao gio tra tong so dong, so dong da bo hay vi tri dong trong danh sach ca cong ty.
 function listPlan(g, res, query, keep, what, info) {
-  const q = onlyQuery(g, query, ["page", "pageSize", "orderBy", "isDescending"]);
+  // Thu tu co dinh: neu nguoi dung tu chon truong sap xep (cong no, doanh thu...), vi tri dong cua ho cho biet so lieu cua khach nguoi khac.
+  const q = onlyQuery(g, query, ["page", "pageSize"]);
   const luot = empty(q.page) || Number(q.page) === 0 ? 1 : Number(q.page);
   if (!Number.isInteger(luot) || luot < 1 || luot > 10000) throw deny(g, "page phải là số nguyên dương.");
-  const base = { ...Object.fromEntries(Object.entries(q).filter(([k]) => k !== "page")), pageSize: PAGE };
+  const base = { pageSize: PAGE, orderBy: "modified_date", isDescending: true };
   return {
     query: q,
     // Tai lieu khong noi trang dau la 0 hay 1: luot dau doc tu trang 0, dong trung thi bo.
@@ -83,7 +84,42 @@ function items(g, body) {
   if (body.length > MAX_ITEMS) throw deny(g, `Mỗi lệnh tối đa ${MAX_ITEMS} bản ghi vì hệ thống phải kiểm từng bản ghi trên CRM.`);
   return body;
 }
-function checkFields(g, it, label) {
+// Kho ghi trong don hang, hang hoa: nguoi bi gioi han kho chi dung kho CRM duoc giao.
+const STOCKY = /stock|warehouse|inventory_name|(^|_)kho(_|$)/;
+const stockOk = (g, v) => !!g.kho_crm?.some((p) => [p.ma, p.ten].includes(v));
+function checkStock(g, k, v, label) {
+  if ((g.kho || g.kho_crm) && !empty(v) && STOCKY.test(fold(k)) && !stockOk(g, v)) throw deny(g, `${label}.${k.slice(0, 40)} không thuộc kho CRM được phép.${g.kho_crm ? "" : " Tài khoản chưa được giao kho trên CRM (gioi-han --kho-crm)."}`);
+}
+// An truong kho ngoai pham vi trong don hang, hang hoa tra ve.
+function hideStocks(g, v, depth = 0) {
+  if (depth > 20) return "[đã ẩn]";
+  if (Array.isArray(v)) return v.map((x) => hideStocks(g, x, depth + 1));
+  if (typeof v === "string" && /^\s*["[{]/.test(v) && STOCKY.test(lower(v))) { try { return hideStocks(g, JSON.parse(v), depth + 1); } catch { return "[đã ẩn]"; } }
+  if (!isObj(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([k, x]) => !STOCKY.test(fold(k)) || stockOk(g, x)).map(([k, x]) => [k, hideStocks(g, x, depth + 1)]));
+}
+// Truong tham chieu sang ho so khac. Ten truong theo tai lieu CRM:
+// SELF = thong tin cua chinh ban ghi; LINKS = lien ket tra duoc bang ma (gia tri phai la MA, khong phai ten); con lai co dang tham chieu thi chan.
+const REF_LIKE = /account|customer|client|contact|order|parent|quote|opportunit|lead|(^|_)refs?(_|$)|refid|(?<!pa|val)ids?$|khach|lien_?he|don_?hang/;
+const ITEM_OK = ["sort_order", "quantity_ordered", "order_quantity"];
+const SELF = {
+  customers: ["account_number", "account_name", "account_short_name", "account_type", "lead_source", "bank_account"],
+  contacts: ["contact_code", "contact_name", "account_type", "lead_source", "bank_account"],
+  saleorders: ["sale_order_no", "sale_order_name", "sale_order_type", "sale_order_date", "sale_order_amount", "sale_order_amount_oc", "sale_order_process_cost", "sale_order_product_mappings", "is_parent_sale_order"],
+};
+const LINKS = {
+  customers: [["parent_account_name", "customers"]],
+  contacts: [["account_name", "customers"]],
+  saleorders: [["account_name", "customers"], ["billing_account", "customers"], ["parent_name", "saleorders"], ["contact_name", "contacts"], ["billing_contact", "contacts"], ["shipping_contact_name", "contacts"]],
+};
+// Ma ghi vao CRM hoac dung de tim: khong khoang trang, ky tu an, chu toan do rong, de hai ma trong giong nhau khong thanh hai ma khac.
+function codeText(g, v, label) {
+  const s = scalar(v) ? String(v) : "";
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N}._\/@+:#()-]{0,99}$/u.test(s) || s.normalize("NFKC") !== s.normalize("NFC")) throw deny(g, `${label} phải là mã viết liền: chỉ gồm chữ, số và các dấu . _ - / @ + : # ( ), không có khoảng trắng hay ký tự ẩn.`);
+  return s;
+}
+const codeKey = (v) => String(v).normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+function checkFields(g, res, it, label) {
   if (!isObj(it)) throw deny(g, `${label} phải là đối tượng JSON.`);
   let top = true;
   const done = eachObject(it, (o) => {
@@ -92,12 +128,11 @@ function checkFields(g, it, label) {
       if (!/^[a-z0-9_]+$/.test(k)) throw deny(g, `${label} có trường "${name}" không hợp lệ: tên trường chỉ gồm chữ thường không dấu, chữ số và dấu gạch dưới.`);
       if (empty(v)) continue;
       if (isOwnerKey(k) && !(top && k === "owner_name")) throw deny(g, `${label} có trường chủ sở hữu "${name}" không được phép. Chỉ dùng owner_name ở cấp ngoài cùng.`);
-      if (/(^|_)id$/.test(k) && !(top && k === "id")) throw deny(g, `${label}.${name} trỏ tới bản ghi khác theo ID, hệ thống không kiểm được bản ghi đó thuộc ai. Bỏ trường này.`);
-      // Don hang ghi kho: nguoi bi gioi han kho chi dung kho CRM duoc giao.
-      if ((g.kho || g.kho_crm) && /stock|(^|_)kho(_|$)/.test(k) && !g.kho_crm?.some((p) => [p.ma, p.ten].includes(v))) throw deny(g, `${label}.${name} không thuộc kho CRM được phép.${g.kho_crm ? "" : " Tài khoản chưa được giao kho trên CRM (gioi-han --kho-crm)."}`);
+      if (REF_LIKE.test(k) && !ITEM_OK.includes(k) && !(top && (k === "id" || SELF[res].includes(k) || LINKS[res].some(([x]) => x === k)))) throw deny(g, `${label}.${name} trỏ tới khách hàng, liên hệ, đơn hàng hoặc hồ sơ khác mà hệ thống không kiểm được thuộc ai. Bỏ trường này.`);
+      checkStock(g, k, v, label);
     }
     top = false;
-  }, /owner|stock|_id/);
+  }, /owner|stock|account|contact|order|kho|id/);
   if (!done) throw deny(g, `${label} có nội dung không đọc được nên không kiểm được phạm vi.`);
 }
 function setOwner(g, it, label, create) {
@@ -110,38 +145,52 @@ function setOwner(g, it, label, create) {
   if (!name) throw deny(g, `${label}: owner_name không thuộc danh sách người phụ trách được phép.`);
   return { ...it, owner_name: name };
 }
-// Lien ket tra duoc bang ma: khach hang cua don hang, khach hang tren hoa don, don hang cha.
-const LINKS = { saleorders: [["account_name", "customers"], ["billing_account", "customers"], ["parent_name", "saleorders"]] };
+// Trung ma voi ban ghi co san: chua biet CRM co ghi de khong, nen khong gui. Chi kiem o buoc gui (sau khi nguoi dung dong y), loi noi chung chung
+// va dem so lan bi tu choi, de khong dung lam cach do xem ma nao dang co o nguoi khac.
+const MAX_REFUSED = 5, REFUSED_MS = 3600e3;
+const refused = new Map(); // ma nhan vien -> { n, het }
+async function codeFree(g, { get, nguoi }, res, code, id) {
+  let r = refused.get(nguoi);
+  if (!r || r.het <= Date.now()) refused.set(nguoi, (r = { n: 0, het: Date.now() + REFUSED_MS }));
+  if (r.n >= MAX_REFUSED) throw deny(g, "Đã bị từ chối nhiều lần khi ghi mã trên CRM. Tạm dừng ghi bản ghi có mã trong 1 giờ; bỏ trống mã để CRM tự sinh, hoặc báo quản trị.");
+  r.n++; // tinh truoc khi hoi CRM, dung duoc thi tra lai: gui nhieu lenh cung luc khong vuot duoc gioi han
+  for (const v of new Set([code, code.toUpperCase(), code.toLowerCase()])) {
+    const x = await get(`/amiscrm/v1/${PATH[res]}/code`, { code: v });
+    // Them moi: CRM phai noi ro khong co dong nao. Sua: chi duoc thay chinh ban ghi dang sua. Khong doc duoc = khong cho.
+    if (x.trong || (id && x.rows?.length && x.rows.every((y) => isObj(y) && exact(y, "id", id)))) continue;
+    throw deny(g, `CRM chưa nhận được bản ghi này: ${CODE[res]} không dùng được hoặc chưa kiểm được. Dùng mã khác, hoặc bỏ trống để CRM tự sinh. Lệnh KHÔNG được gửi.`);
+  }
+  r.n--;
+}
 function writePlan(g, res, method, body) {
   const rows = items(g, body);
   if (method === "DELETE") {
     const ids = rows.map((x) => idText(g, x));
-    return { body, show: crmResult, check: async (get) => { for (const id of ids) await mustOwn(g, get, res, "id", id); } };
+    return { body, show: crmResult, check: async ({ get }) => { for (const id of ids) await mustOwn(g, get, res, "id", id); } };
   }
-  const create = method === "POST";
+  const create = method === "POST", seen = new Set();
   const next = rows.map((it, i) => {
     const label = `Bản ghi ${i + 1}`;
-    checkFields(g, it, label);
+    checkFields(g, res, it, label);
     if (create ? !empty(it.id) : empty(it.id)) throw deny(g, create ? `${label}: thêm mới không được ghi id. Muốn sửa bản ghi có sẵn thì dùng API sửa.` : `${label} thiếu id.`);
-    if (!create) idText(g, it.id);
+    const keys = create ? [] : [`id ${idText(g, it.id)}`];
+    if (!empty(it[CODE[res]])) keys.push(`ma ${codeKey(codeText(g, it[CODE[res]], `${label}: ${CODE[res]}`))}`);
+    for (const [k] of LINKS[res]) if (!empty(it[k])) codeText(g, it[k], `${label}: ${k}`);
+    for (const k of keys) { if (seen.has(k)) throw deny(g, `${label} trùng ID hoặc mã với bản ghi khác trong cùng lệnh.`); seen.add(k); }
     return setOwner(g, it, label, create);
   });
-  return { body: next, show: crmResult, check: async (get) => {
+  return { body: next, show: crmResult, check: async (c) => {
     for (const it of next) {
-      if (!create) await mustOwn(g, get, res, "id", String(it.id));
-      // Trung ma voi ban ghi cua nguoi khac: chua biet CRM co ghi de khong, nen khong gui.
-      else if (!empty(it[CODE[res]])) {
-        const r = await get(`/amiscrm/v1/${PATH[res]}/code`, { code: String(it[CODE[res]]) });
-        if (r.rows?.some((x) => !owned(g, x))) throw deny(g, `Mã ${CODE[res]} này không dùng được. Hãy chọn mã khác.`);
-      }
-      for (const [k, to] of LINKS[res] || []) if (!empty(it[k])) await mustOwn(g, get, to, "code", String(it[k]), k);
+      if (!create) await mustOwn(g, c.get, res, "id", String(it.id));
+      for (const [k, to] of LINKS[res]) if (!empty(it[k])) await mustOwn(g, c.get, to, "code", String(it[k]), k);
     }
+    if (c.gui) for (const it of next) if (!empty(it[CODE[res]])) await codeFree(g, c, res, String(it[CODE[res]]), create ? null : String(it.id));
   } };
 }
 // Doc lai ban ghi hien tai: phai thay dung ban ghi do va thuoc nguoi duoc phep. Khong doc duoc = khong cho.
 async function mustOwn(g, get, res, by, v, field) {
   const r = await get(`/amiscrm/v1/${PATH[res]}/${by}`, by === "id" ? { ids: v } : { code: v });
-  const hit = (r.rows || []).filter((x) => isObj(x) && exact(x, by === "id" ? "id" : CODE[res], v));
+  const hit = (r.rows || []).filter((x) => isObj(x) && (by === "id" ? exact(x, "id", v) : Object.entries(x).some(([k, y]) => fold(k) === CODE[res] && scalar(y) && codeKey(y) === codeKey(v))));
   if (hit.length && hit.every((x) => owned(g, x))) return;
   const name = JSON.stringify(v.slice(0, 60));
   throw deny(g, field ? `${field}=${name}: không tìm thấy ${LIST[res]} có mã này trong phạm vi phụ trách. Trường ${field} phải ghi đúng ${CODE[res]} (mã), không ghi tên. Lệnh KHÔNG được gửi.` : `Không tìm thấy ${LIST[res]} có ID ${name} trong phạm vi phụ trách, hoặc CRM chưa trả lời được. Lệnh KHÔNG được gửi.`);
@@ -180,7 +229,7 @@ function stockPlan(g, r, method, query, body) {
   if (method === "GET" && r.sub !== "product_ledger") return onePlan(g, r.res, r.sub, query, crmStock(g.kho_crm), info);
   if (method === "GET") {
     const q = onlyQuery(g, query, ["page", "pageSize", "stockID"]), kho = pick(g, g.kho_crm, q.stockID, "stockID", "kho CRM");
-    return { query: { ...q, stockID: kho.id }, check: (get) => filterWorks(g, get, kho.id), show: (d, { http } = {}) => {
+    return { query: { ...q, stockID: kho.id }, check: ({ get }) => filterWorks(g, get, kho.id), show: (d, { http } = {}) => {
       const rows = rowsOf(d);
       if (!rows) return { response: { success: false }, bo: 0, http, note: { kho, loi: "CRM báo lỗi hoặc trả dữ liệu không đúng dạng nên không hiển thị." } };
       const mine = rows.filter((x) => {
@@ -198,7 +247,7 @@ function stockPlan(g, r, method, query, body) {
       if (!p) throw deny(g, `Dòng ${i + 1}: stock_code không thuộc kho CRM được phép.`);
       return p;
     });
-    return { body, show: crmResult, check: async (get) => {
+    return { body, show: crmResult, check: async ({ get }) => {
       for (const p of new Set(used)) {
         const x = await get("/amiscrm/v1/Stocks/code", { code: p.ma }), hit = (x.rows || []).filter((y) => isObj(y) && exact(y, "stock_code", p.ma));
         if (hit.length !== 1 || !crmStock([p])(hit[0])) throw deny(g, `Kho ${p.ma} trên CRM đã đổi mã, bị xóa, đang dùng cho kho khác hoặc không đọc được. Lệnh KHÔNG được gửi. Nhờ quản trị kiểm tra và chạy lại lệnh gioi-han với --kho-crm.`);
@@ -213,9 +262,9 @@ export function crmCall(g, { method, path, query, body }) {
   const r = route(path);
   if (!r) throw deny(g, "Chức năng CRM này chưa kiểm được theo phạm vi của tài khoản nên bị chặn.");
   if (LIST[r.res]) {
-    if (!g.phu_trach) { if (g.kho) throw deny(g, `Tài khoản bị giới hạn theo kho nên chưa dùng được ${LIST[r.res]} trên CRM. Quản trị giao người phụ trách bằng lệnh gioi-han với --phu-trach thì dùng được phần do người đó phụ trách.`); return undefined; }
+    if (!g.phu_trach) { if (g.kho) throw deny(g, `Tài khoản bị giới hạn theo kho nên chưa dùng được ${LIST[r.res]} trên CRM. Quản trị giao người phụ trách bằng lệnh gioi-han với --phu-trach thì dùng được phần do người đó phụ trách.`); return r.res === "saleorders" ? stockInRecords(g, method, query, body) : undefined; }
     const info = { phu_trach: g.phu_trach }, keep = (x) => owned(g, x);
-    if (method === "GET") return r.sub ? onePlan(g, r.res, r.sub, query, keep, info) : listPlan(g, r.res, query, keep, LIST[r.res], info);
+    if (method === "GET") { const p = r.sub ? onePlan(g, r.res, r.sub, query, keep, info) : listPlan(g, r.res, query, keep, LIST[r.res], info); return g.kho_crm ? { ...p, show: (...a) => { const x = p.show(...a); return { ...x, response: hideStocks(g, x.response) }; } } : p; }
     if (r.sub || !["POST", "PUT", "DELETE"].includes(method)) throw deny(g, "Chức năng CRM này chưa kiểm được theo phạm vi của tài khoản nên bị chặn.");
     if (Object.keys(query || {}).length) throw deny(g, "Lệnh ghi trên CRM không nhận tham số trên đường dẫn.");
     return writePlan(g, r.res, method, body);
@@ -224,5 +273,14 @@ export function crmCall(g, { method, path, query, body }) {
     if (g.kho_crm) return stockPlan(g, r, method, query, body);
     if (g.kho) throw deny(g, "Tài khoản bị giới hạn theo kho nhưng chưa được giao kho trên CRM (mã kho của CRM khác AMIS Kế toán). Quản trị đặt bằng lệnh gioi-han với --kho-crm.");
   }
+  // Danh muc hang hoa: co kho ngam dinh. Nguoi bi gioi han kho AMIS thi noi goi quyet (--cho-xem).
+  if (r.res === "products" && !g.kho) return stockInRecords(g, method, query, body);
   return undefined;
+}
+// Nguoi chi gioi han --kho-crm: don hang, hang hoa dung nhu vai tro, nhung khong thay va khong ghi kho ngoai pham vi.
+function stockInRecords(g, method, query, body) {
+  if (!g.kho_crm) return undefined;
+  if (method === "GET") return { query, show: (d, { http } = {}) => ({ response: hideStocks(g, d), bo: 0, http, note: { kho_crm: g.kho_crm, ghi_chu: "Các trường kho ngoài phạm vi đã được ẩn." } }) };
+  if (method !== "DELETE" && !eachObject(body, (o) => { for (const [k, v] of Object.entries(o)) checkStock(g, k, v, "Bản ghi"); }, STOCKY)) throw deny(g, "Nội dung có phần không đọc được nên không kiểm được kho.");
+  return { body, show: (d) => ({ response: hideStocks(g, d), bo: 0 }) };
 }

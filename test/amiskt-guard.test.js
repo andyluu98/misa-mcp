@@ -1,4 +1,5 @@
 // Lop bao ve AMIS Ke toan: prepareBody, verifyWrite (khong goi mang, readDict gia).
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";

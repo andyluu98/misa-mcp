@@ -4,14 +4,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { startAll } from "./server-helpers.js";
-import { misa, reply, A, B, C, CN1, CN2, SECRET, g } from "./limits-fixture.js";
+import { misa, reply, ORG, BANKS, A, B, C, CN1, CN2, SECRET, g } from "./limits-fixture.js";
 import { crmReply, resetCrm } from "./crm-fixture.js";
 
 let S;
 const WRAP = misa.wrap;
 before(async () => { S = await startAll(); });
 after(async () => { await S?.close(); });
-beforeEach(() => { misa.mode = "dung"; misa.wrap = WRAP; resetCrm(); S.stub.reply = (u, b, m) => crmReply(u, b, m) ?? reply(u, b); });
+const KEEP = [[...ORG], [...BANKS]];
+beforeEach(() => { misa.mode = "dung"; misa.wrap = WRAP; ORG.splice(0, ORG.length, ...KEEP[0]); BANKS.splice(0, BANKS.length, ...KEEP[1]); resetCrm(); S.stub.reply = (u, b, m) => crmReply(u, b, m) ?? reply(u, b); });
 const gh = (x) => ({ san_pham: "AMISKT", kho: [A, B], ...x }), cn = { chi_nhanh: [CN1] };
 const join = async (vai_tro, x) => { const u = S.add(vai_tro); if (x) S.store.setLimit(u.id, x); return { ...u, ...(await S.connect(u.code)) }; };
 const save = (c, voucher, more) => c.call("misa_call_endpoint", { id: "AMISKT:40", body: { voucher: [voucher].flat() }, ...more });
@@ -55,11 +56,11 @@ test("khong ghi duoc so chung tu da gui thi khong gui", async () => {
 });
 test("co chi nhanh: lap duoc chung tu mua, ban, thu, chi trong pham vi; phieu mau cua MISA dung duoc khi doi sang kho, chi nhanh duoc giao", async () => {
   const c = await join("ke-toan-vien", gh(cn)), cat = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8")).products.AMISKT.endpoints;
-  const LINK = /^(inv_refid|in_outward_refid)$/;
+  const LINK = /^(inv_refid|in_outward_refid)$|^(debit_|credit_)?bank_/; // lien ket chung tu khac, tai khoan ngan hang: co bai kiem rieng
   const own = (o) => { for (const k of Object.keys(o)) { if (/stock_code$/.test(k)) o[k] = A.ma; else if (/stock_id$/.test(k)) o[k] = A.id; else if (k === "branch_id") o[k] = CN1.id; else if (/^organization_unit|^main_(quantity|unit_id|unit_name|convert_rate)$|^(inventory_item_id|unit_id)$/.test(k) || LINK.test(k)) delete o[k]; else if (k === "inventory_item_code") o[k] = "VT1"; else if (k === "unit_name") o[k] = "Kg"; else if (o[k] && typeof o[k] === "object") [o[k]].flat().forEach(own); } return o; };
   const qua = [];
   for (const e of cat.filter((x) => /\/save$/.test(x.path))) { const v = own(JSON.parse(e.body_example).voucher[0]);
-    if (![9, 17].includes(+v.voucher_type)) for (const d of v.detail) if (Object.keys(d).some((k) => /^inventory_item_|quantity/.test(k))) { d.stock_code ??= A.ma; d.unit_name ??= "Kg"; } // mau don mua, don dat hang khong ghi kho
+    if (![9, 17].includes(+v.voucher_type)) for (const d of v.detail) if (Object.keys(d).some((k) => /^inventory_item_|quantity/.test(k))) { d.stock_code ??= A.ma; d.inventory_item_code ??= "VT1"; d.unit_name ??= "Kg"; } // mau don mua, don dat hang khong ghi kho
     const r = await save(c, v); if (r.needs_confirmation) qua.push(v.voucher_type); else if (![10, 19].includes(+v.voucher_type)) assert.fail(`${e.id} ${r.error}`); }
   assert.deepEqual(qua.map(Number).sort((a, b) => a - b), [1, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 20, 21]);
   const [id] = await send(c, { voucher_type: 13, reftype: 3530, detail: [line(A)], in_outward: { refid: "x", reftype: 2020 }, sa_invoice: { branch_id: CN1.id } });
@@ -70,7 +71,7 @@ test("chung tu cua chi nhanh: ngoai pham vi, thieu kho o dong hang hoa, tro sang
   const c = await join("ke-toan-truong", gh(cn)), k0 = await join("ke-toan-truong", gh());
   const ban = (d, x) => ({ voucher_type: 13, detail: [line(A, d)], ...x }), thu = (d, x) => ({ voucher_type: 5, detail: [{ amount: 1, debit_account: "111", credit_account: "131", ...d }], ...x });
   assert.equal((await save(c, thu())).needs_confirmation, true); assert.equal((await save(c, { voucher_type: 17, detail: [{ inventory_item_code: "DV", quantity: 1 }] })).needs_confirmation, true);
-  for (const v of [ban({ stock_code: C.ma }), ban({ stock_code: undefined }), ban({ stock_code: undefined, stock_name: A.ten }), { voucher_type: 21, detail: [{ inventory_item_id: g(9) }] }, { voucher_type: 11, detail: [{ quantity: 2 }] }, ban({}, { branch_id: CN2.id }), ban({}, { sa_invoice: { branch_id: CN2.id } }), ban({}, { in_outward: { from_stock_id: C.id } }), ban({ Stock_Code: C.ma }), thu({}, { branch_id: CN2.id }), thu({ organization_unit_id: CN2.id }), thu({ stock_code: C.ma }),
+  for (const v of [ban({ stock_code: C.ma }), ban({ stock_code: undefined }), ban({ stock_code: undefined, stock_name: A.ten }), { voucher_type: 21, detail: [{ inventory_item_id: g(9) }] }, { voucher_type: 11, detail: [{ quantity: 2 }] }, ban({}, { branch_id: CN2.id }), ban({}, { sa_invoice: { branch_id: CN2.id } }), ban({}, { in_outward: { from_stock_id: C.id } }), ban({ Stock_Code: C.ma }), thu({}, { branch_id: CN2.id }), thu({ organization_id: CN2.id }), thu({ organization_unit_name: "Phòng" }), thu({ stock_code: C.ma }),
     thu({ loan_agreement_refid: "x" }), thu({ debt_agreement_id: "x" }), thu({ order_id: "x" }), thu({}, { gl_voucher_refid: "x" }), ban({ sa_order_ref_detail_id: "x" }), ban({ outward_refid: "x" }), ban({}, { in_outward_refid: "x" }), { voucher_type: 16, detail: [line(A, { pu_voucher_refid: "x" })] }, thu({}, { detail: [] }), [thu(), ban({ stock_code: C.ma })]]) await denied(c, v);
   await denied(c, ban({}, { publish_status: 3 }), /phát hành/); await denied(c, { voucher_type: 10, detail: [line(A)] }, /giảm giá hàng bán/);
   for (const v of [ban(), thu()]) await denied(k0, v, /--chi-nhanh/);
@@ -112,6 +113,6 @@ test("MISA chua tra ket qua nao: noi dung la khong phai loi, va liet ke chung tu
 });
 test("truong don vi tinh chinh (main_*) he thong hoac nguoi goi dien deu duoc chap nhan o chung tu cua nguoi bi gioi han", async () => {
   const c = await join("ke-toan-vien", gh(cn)), main = { main_quantity: 1, main_convert_rate: 1, exchange_rate_operator: "*", main_unit_id: g(80), main_unit_name: "Kg", unit_id: g(80), unit_name: "Kg" };
-  for (const v of [nhap({ detail: [line(A, main)] }), { voucher_type: 8, detail: [line(A, main)] }, { voucher_type: 9, detail: [{ inventory_item_code: "VT1", from_stock_code: A.ma, to_stock_code: B.ma, ...main }] }, { voucher_type: 19, stock_code: A.ma, detail: [line(A, main)] }, { voucher_type: 13, detail: [line(A, main)] }, { voucher_type: 18, detail: [line(A, main)] }]) assert.equal((await save(c, v)).needs_confirmation, true, String(v.voucher_type));
+  for (const v of [nhap({ detail: [line(A, main)] }), { voucher_type: 8, detail: [line(A, main)] }, { voucher_type: 9, detail: [{ inventory_item_code: "VT1", quantity: 1, from_stock_code: A.ma, to_stock_code: B.ma, ...main }] }, { voucher_type: 19, stock_code: A.ma, detail: [line(A, main)] }, { voucher_type: 13, detail: [line(A, main)] }, { voucher_type: 18, detail: [line(A, main)] }]) assert.equal((await save(c, v)).needs_confirmation, true, String(v.voucher_type));
   await c.close();
 });

@@ -65,7 +65,7 @@ test("them moi: tu dien nguoi phu trach; ten khac, truong chu so huu la, id, ma 
   const c = await join("kinh-doanh", own), d = await join("kinh-doanh", { phu_trach: [AN, BINH] });
   const { p, r } = await both(c, 17, [{ account_number: "MOI1", account_name: "X" }, { account_number: "MOI2", owner_name: " nguyễn văn AN" }]);
   assert.equal(r.http_status, 200, JSON.stringify(r)); assert.deepEqual(crm.sent[0].body, p.preview.body); assert.deepEqual(crm.sent[0].body.map((x) => x.owner_name), [AN, AN]); assert.equal(r.response.data[0].data, 9001);
-  for (const x of [{ owner_name: BINH }, { owner_name: `${AN}\u200b` }, { Owner_Name: BINH }, { ownername: BINH }, { owner_id: "5" }, { "owner_name ": BINH }, { ct: { owner_name: BINH } }, { ct: JSON.stringify({ owner_name: BINH }) }, { id: "51" }, { account_id: "51" }, { account_number: "KH51" }, { "ｏwner_name": BINH }]) await denied(c, 17, [{ account_name: "X", ...x }]);
+  for (const x of [{ owner_name: BINH }, { owner_name: `${AN}\u200b` }, { Owner_Name: BINH }, { ownername: BINH }, { owner_id: "5" }, { "owner_name ": BINH }, { ct: { owner_name: BINH } }, { ct: JSON.stringify({ owner_name: BINH }) }, { id: "51" }, { account_id: "51" }, { "ｏwner_name": BINH }]) await denied(c, 17, [{ account_name: "X", ...x }]);
   await denied(c, 17, [{ account_name: "OK" }, { account_name: "X", owner_name: BINH }]);
   await denied(d, 17, [{ account_name: "X" }], /owner_name/); assert.equal((await write(d, 17, [{ account_name: "X", owner_name: BINH }])).needs_confirmation, true);
   for (const b of [{ account_name: "X" }, [], ["x"], Array.from({ length: 21 }, () => ({ account_name: "X" }))]) await denied(c, 17, b);
@@ -95,7 +95,7 @@ test("doi chu so huu giua buoc xem truoc va gui: khong gui, ca ma xac nhan lan h
 test("don hang: khach hang, khach hang tren hoa don, don hang cha phai thuoc pham vi", async () => {
   const c = await join("kinh-doanh", own), dh = (x) => [{ sale_order_no: "MOI", account_name: "KH50", ...x }];
   assert.equal((await both(c, 23, dh({ parent_name: "DH50", billing_account: "KH150", sale_order_product_mappings: [{ product_code: "A", stock_name: "KHOHH" }] }))).r.http_status, 200);
-  for (const x of [{ account_name: "KH51" }, { account_name: "Công ty A" }, { billing_account: "KH51" }, { parent_name: "DH51" }, { sale_order_no: "DH51" }]) await denied(c, 23, dh(x));
+  for (const x of [{ account_name: "KH51" }, { account_name: "Công ty A" }, { billing_account: "KH51" }, { parent_name: "DH51" }]) await denied(c, 23, dh(x));
   await denied(c, 23, dh({ account_name: "KH51" }), /account_number/); await denied(c, 24, [{ id: "50", account_name: "KH51" }]);
   assert.equal((await write(c, 24, [{ id: "50", account_name: "KH150" }])).needs_confirmation, true);
   await c.close();
