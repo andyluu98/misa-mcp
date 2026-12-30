@@ -13,6 +13,7 @@ import { createServer, surviveErrors, siteName } from "./index.js";
 import { UserStore, Principal, dataDir } from "./users.js";
 import { AuditLog } from "./audit.js";
 import { OAuthProvider, redirectAllowed } from "./oauth.js";
+import { FileStore } from "./invoice-files.js";
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -80,6 +81,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
   const site = { ten_mien: cfg.publicUrl.host, ten: env("MISA_TEN_CONG_TY", "").replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ").trim().slice(0, 100) };
   const showLogin = (res, view) => loginPage(res, view, site);
   const provider = new OAuthProvider({ store, resource: mcpUrl, extraRedirects: cfg.extraRedirects, showLogin });
+  const files = new FileStore(cfg.publicUrl); // tep hoa don tai ve: chi nam trong bo nho
   const sessions = new Map(); // id phien MCP -> { user, transport, server, last, busy }
   // Nhap sai: 10 lan / 15 phut / IP. Chi chan nguoi nhap SAI; dong nghiep cung mang van phong nhap dung ma van vao duoc.
   const loginFails = new Counter(10, 15 * 60e3);
@@ -156,7 +158,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     const mine = [...sessions].filter(([, s]) => s.user === user).sort((a, b) => a[1].last - b[1].last);
     if (mine.length >= 10) close(mine[0][0]);
     if (sessions.size >= 500) return null;
-    const server = createServer({ principal: new Principal(store, user), log: (r) => audit.write(r), site });
+    const server = createServer({ principal: new Principal(store, user), log: (r) => audit.write(r), site, files: files.for(user) });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
       onsessioninitialized: (sid) => { sessions.set(sid, { user, transport, server, last: Date.now(), busy: 0 }); },
@@ -186,6 +188,8 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     await t.handleRequest(req, res, req.body);
   });
 
+  app.get("/tep/:ma", files.handler((id) => !store.why(store.get(id)), (r) => audit.tryWrite(r)));
+
   app.use((_req, res) => res.status(404).json({ error: "not_found" }));
   app.use((err, _req, res, _next) => {
     const status = err?.status >= 400 && err.status < 500 ? err.status : 500;
@@ -196,6 +200,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
 
   // Don phien: het viec 60 phut, hoac nguoi dung vua bi khoa.
   const sweep = () => {
+    files.sweep();
     for (const [sid, s] of sessions) {
       let off = true;
       try { off = !!store.why(store.get(s.user)); } catch { /* tep hong: dong phien */ }
@@ -204,7 +209,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
   };
   const timer = setInterval(sweep, 15e3);
   timer.unref();
-  return { app, store, audit, provider, sessions, sweep, stop: () => { clearInterval(timer); for (const sid of [...sessions.keys()]) close(sid); } };
+  return { app, store, audit, provider, sessions, files, sweep, stop: () => { clearInterval(timer); for (const sid of [...sessions.keys()]) close(sid); } };
 }
 
 export async function startServer(cfg = serverConfig(), opts) {
