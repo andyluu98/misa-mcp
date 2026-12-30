@@ -11,7 +11,7 @@ export const ton = (k, cn, ma, sl) => ({ inventory_item_id: g(70), inventory_ite
 const BALANCE = [ton(A, CN1, "VT1", 5), ton(B, CN1, "VT1", 6), ton(C, CN2, `${SECRET}-VT`, 777)];
 const DEBT = [{ account_object_code: "KH1", debt_amount: 1, branch_id: CN1.id }, { account_object_code: `${SECRET}-KH`, debt_amount: 2, branch_id: CN2.id }];
 const ORG = [{ organization_unit_id: g(90), organization_unit_code: "PKD", organization_unit_name: "Phòng kinh doanh", branch_id: CN1.id }, ...[CN1, CN2].map((c) => ({ organization_unit_id: c.id, organization_unit_code: c.ma, organization_unit_name: c.ten, branch_id: c.id }))];
-const ITEMS = [{ inventory_item_code: "VT1", inventory_item_name: "Thép", closing_quantity: `${SECRET}-tong`, default_stock_id: C.id, units: JSON.stringify([{ unit_name: "Kg", stock_code: `${SECRET}-long` }]) }];
+const ITEMS = [{ inventory_item_code: "VT1", inventory_item_name: "Thép", unit_id: g(80), unit_name: "Kg", closing_quantity: `${SECRET}-tong`, default_stock_id: C.id, units: JSON.stringify([{ unit_name: "Kg", stock_code: `${SECRET}-long` }]) }];
 const low = (s) => String(s ?? "").toLowerCase();
 export const misa = { mode: "dung", wrap: (rows) => ({ Success: true, Data: JSON.stringify(rows) }) };
 export function reply(url, text) {
