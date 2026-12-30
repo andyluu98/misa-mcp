@@ -67,6 +67,11 @@ const other = (s) => (s === "debit" ? "credit" : "debit");
 const accOf = (d, side) => String(blank(d[`${side}_account`]) ? "" : d[`${side}_account`]).trim();
 const ACC_FIELD = (k) => /_account$/.test(k) && !/bank/.test(k);
 
+// Do that 31/12/2026: muc nay tat thi AMIS bao "Loai tien <USD> khong co trong danh muc Loai tien" du danh muc co USD; bat len, lap lai dung de nghi do thi duoc.
+// Khong co API nao doc duoc thiet lap nay.
+export const FX_OPTION = "Có phát sinh nghiệp vụ liên quan đến ngoại tệ (Tùy chọn chung > Tiền tệ)";
+export const isForeign = (v) => isObj(v) && !blank(v.currency_id) && String(v.currency_id).trim().toUpperCase() !== "VND";
+
 // ---- Kiem kieu so, ngay cho moi truong tai lieu ghi la so, ngay ----
 // "500.000" trong JSON la 500, khong phai nam tram nghin; "05/12/2026" bi doc thanh thang 5: hai loi nay khong bao gio hien ra.
 function badNumber(v) {
@@ -128,10 +133,60 @@ function checkOne(v, label, out) {
   const rate = num(v.exchange_rate) > 0 ? num(v.exchange_rate) : vnd ? 1 : NaN;
   const money = (n) => round(n, vnd ? 0 : 2);
 
+  // Chiet khau theo % hoa don (2) va theo so tien tren tong (3): AMIS lay dung tien chiet khau o TUNG DONG, khong tu tinh tu so o dau phieu.
+  // Do that 31/12/2026: gui discount_type = 2 ma dong khong co tien chiet khau thi AMIS lap chung tu khong giam dong nao, khong bao gi.
+  // Cach chia khop nut "Phan bo chiet khau" theo gia tri cua AMIS; phan le don vao dong cuoi.
+  const spreadDiscount = () => {
+    const kind = T.header.has("discount_type") ? val(v.discount_type) : 0, key = T.header.has("discount_by_invoice_rate") ? "discount_by_invoice_rate" : "discount_rate_voucher", head = val(v[key]), total = kind === 3 ? val(v.total_discount_amount_oc) || head : 0;
+    const rows = real.map((x) => x.d).filter((d) => val(d.amount_oc) && !yes(d.is_promotion)), mine = rows.some((d) => val(d.discount_amount_oc) || val(d.discount_rate));
+    if (![2, 3].includes(kind)) { if (kind === 1 && head && !mine) warns.push(`${label}: chiết khấu theo mặt hàng phải ghi discount_rate hoặc discount_amount_oc ở từng dòng; số ở đầu phiếu không được AMIS áp dụng.`); return; }
+    if (mine || !rows.length) return;
+    if (kind === 2 ? !(head > 0 && head <= 100) : !(total > 0)) return void errors.push(`${label}: discount_type = ${kind} nhưng chưa ghi ${kind === 2 ? `tỷ lệ chiết khấu (${key}, từ 0 tới 100)` : "số tiền chiết khấu (total_discount_amount_oc)"}. AMIS sẽ lập chứng từ không có chiết khấu.`);
+    const sum = rows.reduce((a, d) => a + num(d.amount_oc), 0);
+    if (kind === 3 && total > sum) return void errors.push(`${label}: tiền chiết khấu lớn hơn tiền hàng.`);
+    let left = total;
+    rows.forEach((d, i) => {
+      if (kind === 2) { d.discount_rate = head; d.discount_amount_oc = money((num(d.amount_oc) * head) / 100); } else {
+        d.discount_amount_oc = i === rows.length - 1 ? round(left, 2) : money((total * num(d.amount_oc)) / sum);
+        left -= d.discount_amount_oc;
+        d.discount_rate = round((d.discount_amount_oc / num(d.amount_oc)) * 100, 2);
+      }
+      delete d.discount_amount;
+    });
+    filled.add("chiết khấu từng dòng");
+  };
+  // Hang nhap khau: dien FOB, gia tinh thue, thue nhap khau, thue tieu thu dac biet, tra ve gia tinh thue GTGT (tien hach toan).
+  // Cong thuc va tai khoan doc tu man hinh AMIS 31/12/2026: gia tinh thue NK = FOB + phi truoc hai quan; GTGT tinh tren (gia tinh thue + thue NK + TTDB).
+  const importTax = (d, at) => {
+    const net = val(d.amount) - val(d.discount_amount);
+    put(d, "fob_amount_oc", money(val(d.amount_oc) - val(d.discount_amount_oc)), "giá FOB"); put(d, "fob_amount", net, "giá FOB");
+    put(d, "import_charge_exchange_rate", v.exchange_rate);
+    const early = "import_charge_before_custom_amount";
+    if (val(d[`${early}_oc`]) && rate) put(d, `${early}_main_currency`, round(val(d[`${early}_oc`]) * rate), "phí trước hải quan");
+    if (val(d[`${early}_main_currency`]) && blank(d.import_charge_amount)) warns.push(`${at}: phí trước hải quan mới chỉ tính vào giá tính thuế nhập khẩu. Muốn cộng vào giá trị nhập kho thì ghi thêm import_charge_amount.`);
+    put(d, "import_tax_rate_price", val(d.fob_amount) + val(d.import_charge_before_custom_amount_main_currency), "giá tính thuế nhập khẩu");
+    const price = val(d.import_tax_rate_price);
+    if (blank(d.import_tax_rate) && blank(d.import_tax_amount)) warns.push(`${at}: hàng nhập khẩu chưa ghi thuế suất thuế nhập khẩu (import_tax_rate). Miễn thuế thì ghi 0.`);
+    for (const [k, base] of [["import_tax", () => price], ["special_consume_tax", () => price + val(d.import_tax_amount)]]) {
+      if (blank(d[`${k}_rate`]) && blank(d[`${k}_amount`])) continue;
+      const want = round((base() * val(d[`${k}_rate`])) / 100);
+      put(d, `${k}_amount`, want, "thuế nhập khẩu");
+      if (rate) put(d, `${k}_amount_oc`, money(val(d[`${k}_amount`]) / rate), "thuế nhập khẩu");
+      if (!blank(d[`${k}_rate`]) && apart(want, val(d[`${k}_amount`]), 0.05)) warns.push(`${at}: ${k}_amount không khớp thuế suất ${show(d[`${k}_rate`])}% trên giá tính thuế.`);
+      if (val(d[`${k}_amount`])) put(d, `${k}_account`, k === "import_tax" ? "3333" : "3332", "tài khoản thuế nhập khẩu");
+    }
+    if (!blank(d.vat_rate)) { put(d, "vat_account", "33312", "tài khoản thuế GTGT hàng nhập khẩu"); put(d, "deduction_debit_account", "1331", "tài khoản thuế GTGT hàng nhập khẩu"); }
+    if (/^133/.test(d.vat_account) || /^333/.test(d.deduction_debit_account)) errors.push(`${at}: hàng nhập khẩu ghi vat_account là thuế GTGT phải nộp (33312), deduction_debit_account là thuế được khấu trừ (1331); đang ghi ngược.`);
+    return price + val(d.import_tax_amount) + val(d.special_consume_tax_amount) + val(d.environmental_tax_amount);
+  };
+
   // Tien tung dong
   const trade = TRADE[type], goodsType = trade || STOCK_SIDE[type] || type === "9";
   const P = trade ? "unit_price" : "unit_price_finance";
   const [OC, A] = trade || !goodsType ? ["amount_oc", "amount"] : type === "7" ? ["amount_finance_oc", "amount_finance"] : [null, "amount_finance"];
+  // Nhap khau (reftype 318 toi 328): thue nhap khau, thue GTGT hang nhap khau khong nam trong cong no nha cung cap.
+  const importing = type === "18" && /nhập khẩu/i.test(ref);
+  if (!vnd) warns.push(`${label}: chứng từ ${show(cur, 10)}: công ty phải bật "${FX_OPTION}", nếu chưa bật thì AMIS không lập được chứng từ.`);
   const free = []; // cac dong co hang ma khong co tien
   for (const { d, at, i } of lines) {
     if (T.detail.has("sort_order")) put(d, "sort_order", i + 1);
@@ -158,6 +213,10 @@ function checkOne(v, label, out) {
     if (coded && !q && !valueOnly && ["7", "8", "9", "12", "13", "16", "17", "18", "20", "21"].includes(type)) errors.push(`${at} (${show(d.inventory_item_code || d.inventory_item_id)}): chưa ghi số lượng (quantity). MISA hiểu là 0.`);
     if (q < 0 && ["7", "8", "9", "13", "18"].includes(type)) warns.push(`${at}: số lượng âm, tồn kho sẽ thay đổi ngược chiều.`);
 
+  }
+  if (trade) spreadDiscount();
+  for (const { d, at } of real) {
+    if (type === "19") continue;
     if (trade) {
       // Chiet khau, thue
       const oc = val(d.amount_oc);
@@ -170,12 +229,16 @@ function checkOne(v, label, out) {
       const vr = num(d.vat_rate), r = vr === -3 ? num(d.other_vat_rate) : Math.max(vr, 0);
       if ((vr > 0 && vr < 1) || (r > 0 && r < 1 && vr !== -3)) errors.push(`${at}: vat_rate = ${show(d.vat_rate)}: ghi theo phần trăm, ví dụ 8 hoặc 10, không ghi 0.08.`);
       else if (r >= 0) {
-        put(d, "vat_amount_oc", money(((val(d.amount_oc) - val(d.discount_amount_oc)) * r) / 100), "tiền thuế");
-        if (rate) put(d, "vat_amount", round(val(d.vat_amount_oc) * rate), "tiền thuế");
-        const want = ((val(d.amount_oc) - val(d.discount_amount_oc)) * r) / 100;
+        // Thue quy doi tinh tren tien quy doi, khong phai thue nguyen te nhan ty gia: do that 31/12/2026, 2,31 USD x 25.350 = 58.559,
+        // thue 10% AMIS ghi 0,23 USD va 5.856 dong (khong phai 0,23 x 25.350 = 5.831).
+        const tax = importing ? importTax(d, at) : null, base = tax ?? val(d.amount) - val(d.discount_amount);
+        const want = tax === null ? ((val(d.amount_oc) - val(d.discount_amount_oc)) * r) / 100 : rate ? (base * r) / 100 / rate : 0;
+        put(d, "vat_amount_oc", money(want), "tiền thuế");
+        if (rate) put(d, "vat_amount", rate === 1 || !trade ? round(val(d.vat_amount_oc) * rate) : round((base * r) / 100), "tiền thuế");
         if (trade && apart(want, val(d.vat_amount_oc), 0.05)) warns.push(`${at}: tiền thuế không khớp thuế suất ${show(vr === -3 ? d.other_vat_rate : d.vat_rate)}%.`);
       }
-    } else if (val(d.vat_amount) > 0) warns.push(`${at}: có tiền thuế nhưng chưa ghi vat_rate, bảng kê thuế sẽ thiếu thuế suất.`);
+    } else if (importing) importTax(d, at);
+    else if (val(d.vat_amount) > 0) warns.push(`${at}: có tiền thuế nhưng chưa ghi vat_rate, bảng kê thuế sẽ thiếu thuế suất.`);
     if (val(d.vat_amount) > 0 && blank(d.vat_account) && T.detail.has("vat_account") && !NO_LEDGER.has(type) && trade) warns.push(`${at}: có tiền thuế nhưng thiếu vat_account nên tiền thuế không được định khoản, công nợ bị thiếu phần thuế. ${OUTPUT_VAT.has(type) ? "Thuế đầu ra thường là 33311" : "Thuế đầu vào thường là 1331"}, đối chiếu hệ thống tài khoản của công ty.`);
 
     // Nhom hang hoa, dich vu mua vao
@@ -255,9 +318,9 @@ function checkOne(v, label, out) {
   }
   if (type === "18") {
     // Gia tri nhap kho = tien hang tru chiet khau; co thue nhap khau, phi thi cong thuc khac: khong tinh.
-    const extra = [v, ...real.map((x) => x.d)].some((o) => Object.entries(o).some(([k, x]) => /import|freight|fob|special_consume|environmental|allocation/.test(k) && !/rate|account/.test(k) && val(x)));
-    if (moves && !extra) for (const { d } of real) if (val(d.amount)) put(d, "inward_amount", val(d.amount) - val(d.discount_amount), "giá trị nhập kho");
-    if (moves && extra) for (const { d, at } of real) if (blank(d.inward_amount)) warns.push(`${at}: có thuế nhập khẩu hoặc chi phí mua hàng, hệ thống không tự tính giá trị nhập kho (inward_amount).`);
+    // Do that 31/12/2026: gia tri nhap kho = tien hang - chiet khau + thue nhap khau, TTDB, BVMT + phi truoc hai quan, phi hang ve kho (GTGT khong tinh vao).
+    if (moves) for (const { d } of real) if (val(d.amount)) put(d, "inward_amount", val(d.amount) - val(d.discount_amount) + ["import_tax_amount", "special_consume_tax_amount", "environmental_tax_amount", "import_charge_amount", "freight_amount"].reduce((a, k) => a + val(d[k]), 0), "giá trị nhập kho");
+    if (!importing && real.some(({ d }) => val(d.import_tax_rate) || val(d.import_tax_amount))) errors.push(at0(`có thuế nhập khẩu nhưng reftype ${show(v.reftype, 10)} là "${ref}". Dùng mã mua hàng nhập khẩu (318 tới 322, 324 tới 328).`));
   }
   if (moves) for (const { d, at } of real) if (val(d.quantity) && Number(d.inventory_item_type) !== 2) out.needStock.push({ d, at });
   if (["12", "13", "16", "18"].includes(type) && !moves && !blank(v.reftype)) out.noStock.push({ lines: real, label, why: { 12: "is_return_with_inward chưa bật", 13: "is_sale_with_outward chưa bật" }[type] || "reftype không qua kho" });
@@ -284,7 +347,7 @@ function checkOne(v, label, out) {
   // Tong o dau phieu
   const S = (k) => real.reduce((s, { d }) => s + val(d[k]), 0);
   const sums = {};
-  if (trade) for (const x of ["", "_oc"]) Object.assign(sums, { [`total_sale_amount${x}`]: S(`amount${x}`), [`total_discount_amount${x}`]: S(`discount_amount${x}`), [`total_vat_amount${x}`]: S(`vat_amount${x}`), [`total_amount${x}`]: S(`amount${x}`) + S(`vat_amount${x}`) - S(`discount_amount${x}`) });
+  if (trade) for (const x of ["", "_oc"]) Object.assign(sums, { [`total_sale_amount${x}`]: S(`amount${x}`), [`total_discount_amount${x}`]: S(`discount_amount${x}`), [`total_vat_amount${x}`]: S(`vat_amount${x}`), [`total_amount${x}`]: S(`amount${x}`) + (importing ? 0 : S(`vat_amount${x}`)) - S(`discount_amount${x}`), ...(importing ? { [`total_import_tax_amount${x}`]: S(`import_tax_amount${x}`), [`total_special_consume_tax_amount${x}`]: S(`special_consume_tax_amount${x}`) } : {}) });
   else if (type === "6" || CASH[type]) { if (!S("vat_amount")) Object.assign(sums, { total_amount: S("amount"), total_amount_oc: S("amount_oc") }); }
   else if (STOCK_SIDE[type] || type === "9") sums.total_amount_finance = S("amount_finance");
   if (type === "18" && S("inward_amount")) sums.total_inward_amount = S("inward_amount");

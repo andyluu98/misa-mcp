@@ -9,7 +9,7 @@
 import { env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
 import { voucherSpec } from "./amiskt-validate.js";
 import { fillMainQuantity } from "./amiskt-units.js";
-import { fillVouchers, checkVouchers, reviewOnly, checkDictionaries } from "./amiskt-rules.js";
+import { fillVouchers, checkVouchers, reviewOnly, checkDictionaries, isForeign, FX_OPTION } from "./amiskt-rules.js";
 
 // Duong dan duoc chuan hoa (bo dau / cuoi, khong phan biet hoa thuong) truoc khi so khop.
 const SAVE_DICT = /^\/amiskt\/v1\/save_dictionary\/*$/i;
@@ -140,6 +140,7 @@ export function voucherReceipt(pathname, body) {
       `Bấm nút ba chấm cạnh nút Thêm, chọn ${SCREEN}. Phân hệ chưa có chứng từ nào thì bấm "Xem danh sách chứng từ" trước; không thấy nút thì cuộn ngang sang phải.`,
       'Chọn khoảng ngày có chứng từ, bấm "Lấy dữ liệu".',
       'Chọn đúng đề nghị, bấm "Lập CT kế toán". Chứng từ được tạo ở trạng thái chưa ghi sổ, kể cả khi đã gửi is_posted_finance = true. Báo "Không thành công" thì bấm "Xem danh sách lỗi" để đọc nguyên nhân.',
+      ...(!isAsp(pathname) && Array.isArray(body?.voucher) && body.voucher.some(isForeign) ? [`Chứng từ ngoại tệ báo lỗi "Loại tiền ... không có trong danh mục Loại tiền" dù danh mục đã có loại tiền đó: bật mục ${FX_OPTION}, rồi lập lại đúng đề nghị này, không cần gửi lại.`] : []),
       ...(post ? ['Kiểm tra số lượng, số tiền của chứng từ vừa lập rồi bấm "Ghi sổ" (chọn được nhiều chứng từ trong danh sách). Sau bước này tồn kho, công nợ mới thay đổi. Trong cùng một ngày, lập chứng từ nhập trước chứng từ xuất, nếu không AMIS báo xuất vượt tồn.'] : []),
     ],
     khong_gui_lai: "KHÔNG gửi lại chứng từ này khi chưa thấy trong danh sách chứng từ: gửi lại sẽ tạo hai đề nghị trùng nhau. Tìm trong màn hình đề nghị trước.",
