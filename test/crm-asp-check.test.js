@@ -48,7 +48,7 @@ test("tranh bi khoa: gan 30 loi trong 10 giay thi cho; loi cu roi khoi cua so th
   const sleep = async (ms) => { ngu += ms; t.mock.timers.tick(Math.ceil(ms)); };
   for (let i = 0; i < 70; i++) { assert.equal(await block.beforeCall(U, sleep), null); block.afterCall(U, 404, {}); t.mock.timers.tick(10); }
   assert.ok(ngu > 20000 && ngu < 45000, String(ngu)); assert.equal(await block.beforeCall("https://x/apis/asp/v1/save", async () => assert.fail()), null);
-  for (let i = 0; i < 40; i++) block.afterCall("https://x/apis/amiskt/v1/save", 404, {}); assert.equal(await block.beforeCall("https://x/apis/amiskt/v1/save", async () => assert.fail()), null);
+  for (const u of ["amiskt/v1/save", "itg/meinvoice/invoice/status", "meinvoicebot/v1/x"]) { for (let i = 0; i < 25; i++) block.afterCall(`https://x/apis/${u}`, 404, {}); ngu = 0; assert.equal(await block.beforeCall(`https://x/apis/${u}`, sleep), null); assert.ok(ngu > 0, u); } // moi san pham deu co quy tac khoa
 });
 test("MISA bao qua luot goi hoac da khoa: dung ngay, khong tu thu lai, khong goi mang toi gio MISA cho; lenh ghi bao ro la khong gui", async () => {
   S.store.changeRoles((rs) => ({ ...rs, crm: { ...rs["kinh-doanh"], ten: "CRM" } })); const c = await S.connect(S.add("crm").code), n = () => M.hits.filter((h) => !/Account/.test(h.path)).length;

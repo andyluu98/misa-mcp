@@ -52,7 +52,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
 - **Không lưu token xuống đĩa.** Token chỉ nằm trong bộ nhớ, được lấy lại khi hết hạn hoặc bị từ chối; nhiều lệnh đồng thời chỉ đăng nhập một lần. Có giới hạn tốc độ phía máy khách cho các API MISA giới hạn 10 lần/phút; khi phải chờ quá 5 giây, MCP trả thông báo "thử lại sau N giây" thay vì treo.
-- **Kiểm thử tự động.** `npm test` chạy 620 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
+- **Kiểm thử tự động.** `npm test` chạy 754 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
 - **Khuyến nghị:** vận hành thử trên dữ liệu kiểm thử hoặc tài khoản dùng thử trước khi kết nối dữ liệu chính thức.
 
 ## 4. Yêu cầu
@@ -139,7 +139,7 @@ sudo misa-quan-ly --cong-ty congtyb thu-ket-noi
 
 Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
 
-Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho và chứng từ bán dịch vụ gửi qua API đã được lập và ghi sổ trên AMIS Kế toán dùng thử, số lượng tồn kho thay đổi đúng kể cả khi nhập theo đơn vị quy đổi. Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng.
+Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Ngày 31/12/2026, đủ 19 loại chứng từ gửi qua MCP đã được lập trên AMIS Kế toán dùng thử; các loại có bước ghi sổ đã ghi sổ, tồn kho và công nợ khớp số tính trước, kể cả khi dùng đơn vị quy đổi. Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng.
 
 Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
 
@@ -160,7 +160,7 @@ Trên máy cá nhân, mỗi doanh nghiệp dùng một tệp `.env` riêng và m
 - AMIS Kế toán xử lý lệnh ghi bất đồng bộ: API trả về "đã ghi nhận vào hàng đợi", dữ liệu vào phần mềm sau vài giây. **Phản hồi "Success" chỉ xác nhận yêu cầu đã vào hàng đợi, không xác nhận dữ liệu đã được ghi sổ.** Bản ghi sai hoặc thiếu trường bị AMIS bỏ qua và không trả lỗi qua API.
 - Lớp bảo vệ khi ghi vào AMIS Kế toán (`src/amiskt-guard.js`):
   - Tự điền `org_company_code` và `branch_id` nếu thiếu. Với chứng từ, `branch_id` phải lấy từ cấu hình `AMISKT_BRANCH_ID` (hoặc `ASP_BRANCH_ID`), không tự đoán, để tránh ghi nhầm chi nhánh. Với danh mục, nếu chưa cấu hình thì lấy đơn vị gốc trong Cơ cấu tổ chức và ghi rõ trong bản xem trước. Kiểm thử thực tế cho thấy bản ghi thiếu `branch_id` bị bỏ qua và không có thông báo lỗi.
-  - Bản xem trước có mục `validation`: kiểm tra trường bắt buộc, kiểu dữ liệu và khớp tổng tiền theo tài liệu MISA cho 19 loại chứng từ và 9 loại danh mục (`src/amiskt-validate.js`, sinh từ tài liệu bằng `scripts/build-amiskt-schema.py`). Mục này chỉ cảnh báo; riêng số lượng theo đơn vị chính không xác định được thì lệnh ghi bị chặn (`src/amiskt-units.js`).
+  - Bản xem trước có mục `validation`: kiểm tra trường bắt buộc, kiểu dữ liệu và khớp tổng tiền theo tài liệu MISA cho 19 loại chứng từ và 9 loại danh mục (`src/amiskt-validate.js`, sinh từ tài liệu bằng `scripts/build-amiskt-schema.py`). Trước khi gửi chứng từ, MCP tự điền tỷ giá, thành tiền, tiền thuế, tổng tiền và đối chiếu tài khoản, đối tượng, kho, tài khoản ngân hàng với danh mục của công ty. Lệnh bị chặn khi định khoản ngược chiều, mã không có trong danh mục, dùng tài khoản tổng hợp, ngoại tệ thiếu tỷ giá, thiếu số lượng hoặc số tiền thu chi, mua hàng có thuế nhưng không kèm hóa đơn. Trường hợp thiếu tài khoản, kho, đối tượng được cảnh báo trong bản xem trước (`src/amiskt-rules.js`)
   - Sau khi ghi danh mục (đối tượng, vật tư hàng hóa, kho, đơn vị tính, tài khoản ngân hàng, công trình), MCP so sánh với dữ liệu trước khi ghi rồi đọc lại, trả `verification` cho biết bản ghi mới đã vào AMIS hay chưa. AMIS có thể tự cấp mã nội bộ mới nên việc đối chiếu dựa trên mã và tên nghiệp vụ.
   - Với chứng từ: AMIS không có API đọc lại, MCP trả cảnh báo; chứng từ nằm ở màn hình **Đề nghị lập chứng từ kế toán**, kế toán lập chứng từ và ghi sổ thì mới vào tồn kho, công nợ ([các bước](trien-khai/01_huong-dan-quan-tri.md#đưa-chứng-từ-vào-sổ)).
 - Lỗi chi tiết của lệnh ghi chỉ được MISA trả về địa chỉ callback (webhook) khai báo trong trang ứng dụng trên MISA Developer, sau khi MISA phê duyệt. Khi chưa có webhook được duyệt, `amiskt_callback_results` thường trả rỗng; kết quả rỗng không đồng nghĩa thành công hay thất bại; đối chiếu tại màn hình Đề nghị lập chứng từ kế toán.
@@ -170,8 +170,17 @@ Trên máy cá nhân, mỗi doanh nghiệp dùng một tệp `.env` riêng và m
 - Token AMIS Kế toán có hiệu lực 24 giờ, ASP 12 giờ, meInvoice luồng phát hành 14 ngày; MCP tự lấy lại.
 - eSign, WeSign, AMIS CRM và ASP được kiểm thử trọn đường với máy chủ giả lập dựng theo tài liệu MISA, **chưa vận hành trên tài khoản thật**: cần chạy thử khi triển khai. Với CRM và ASP, lệnh `misa-quan-ly thu-ket-noi` đối chiếu các giả định với dữ liệu thật, chỉ dùng API đọc.
 - AMIS CRM, MISA ASP: bản xem trước có mục `validation` theo tài liệu MISA (chỉ cảnh báo). Sau khi ghi CRM, đọc `ket_qua_tung_dong`: chỉ gửi lại các dòng lỗi, không gửi lại cả lô.
-- MISA khóa mã kết nối khi có 30 yêu cầu lỗi trong 10 giây (10, 30, 120 phút; vi phạm lần thứ 11 khóa vĩnh viễn). MCP tự chờ khi gần ngưỡng với CRM, ASP và dừng gọi khi MISA báo khóa. Không dùng chung ClientID cho phần mềm khác đang phát sinh nhiều lỗi.
+- MISA khóa mã kết nối khi có 30 yêu cầu lỗi trong 10 giây (10, 30, 120 phút; vi phạm lần thứ 11 khóa vĩnh viễn). MCP tự chờ khi gần ngưỡng và dừng gọi khi MISA báo khóa. Không dùng chung ClientID cho phần mềm khác đang phát sinh nhiều lỗi.
 - Cập nhật danh mục API khi MISA thay đổi: tải tài liệu sản phẩm từ cổng MISA Developer rồi chạy `python scripts/build_catalog.py <thu-muc-tai-lieu>`. Bảng trường của CRM và ASP: `python scripts/build-crm-schema.py <AMISCRM.json> src/crm-schema.json`, `python scripts/build-asp-schema.py <ASP.json> src/asp-schema.json`.
+
+### Hóa đơn điện tử meInvoice
+
+- Trình tự phát hành: lấy ký hiệu mẫu, xem trước, phát hành. MCP kiểm trường bắt buộc, tiền từng dòng, thuế, tổng tiền, ký hiệu, RefID trùng, tối đa 30 hóa đơn mỗi lô; có lỗi thì không gửi. Phát hành xong, MCP tự tra số hóa đơn, mã tra cứu và mã cơ quan thuế.
+- Phát hành không hoàn lại. RefID nên là mã cố định của đơn hàng. Kết quả `UNKNOWN`: tra bằng RefID theo lệnh kèm sẵn, không gửi lại, không đổi RefID.
+- Phát hành qua API cần chữ ký số từ xa. Doanh nghiệp chỉ có USB token: tạo hóa đơn nháp qua MCP, kế toán ký và phát hành trên trang meInvoice, sau đó tra số bằng RefID (cách này suy ra từ tài liệu MISA, chưa chạy thử với USB token thật).
+- Tệp PDF, XML, ZIP: máy cá nhân lưu vào `Downloads/misa-mcp` (đổi bằng `MISA_DOWNLOAD_DIR`). Máy chủ trả liên kết hiệu lực 15 phút, không ghi ra đĩa; ai có liên kết đều tải được.
+- Hóa đơn đầu vào dạng zip: tạo khóa, đợi khoảng 10 giây mỗi hóa đơn rồi tải; khóa chỉ tải được một lần. Công ty có nhiều đơn vị phải đặt `XLHD_ORGANIZATION_ID`.
+- Đã chạy thật trên môi trường thử của MISA ngày 30/12/2026: tạo, xem, xóa hóa đơn nháp; phát hành một hóa đơn; tra cứu; tải PDF, XML, ZIP; đọc hóa đơn đầu vào. Chưa chạy thật: gửi email cho khách, phát hành biên lai, ký bằng USB token, ghi hạch toán và thanh toán cho hóa đơn đầu vào.
 
 ## 9. Đào tạo và triển khai cho doanh nghiệp
 

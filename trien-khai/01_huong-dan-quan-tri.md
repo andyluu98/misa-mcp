@@ -252,14 +252,27 @@ Công tắc ghi áp dụng cho toàn công ty. Thực hiện lần lượt, ngo�
 Chứng từ do nhân viên gửi chưa vào sổ ngay. AMIS Kế toán lưu thành đề nghị, kế toán kiểm tra và quyết định:
 
 1. Mở danh sách chứng từ của phân hệ, ví dụ **Kho > Nhập kho** hoặc **Bán hàng > Bán hàng**.
-2. Bấm nút ba chấm cạnh nút **Thêm**, chọn **Sinh chứng từ từ đề nghị lập CT kế toán**.
+2. Bấm nút ba chấm cạnh nút **Thêm**, chọn **Sinh chứng từ từ đề nghị lập CT kế toán**. Phân hệ chưa có chứng từ nào thì bấm **Xem danh sách chứng từ** trước; không thấy nút thì cuộn ngang sang phải.
 3. Chọn khoảng ngày, bấm **Lấy dữ liệu**.
 4. Kiểm tra từng đề nghị, bấm **Lập CT kế toán**. Có thể chọn nhiều đề nghị để lập cùng lúc.
-5. Mở chứng từ vừa lập, bấm **Ghi sổ**. Tồn kho và công nợ chỉ thay đổi sau bước này.
+5. Trong danh sách chứng từ, chọn một hoặc nhiều chứng từ vừa lập, bấm **Ghi sổ**. Tồn kho và công nợ chỉ thay đổi sau bước này. Đơn đặt hàng, đơn mua hàng, hóa đơn bán hàng và phiếu kiểm kê không có bước này.
+
+Khi AMIS báo "Không thành công", bấm **Xem danh sách lỗi** để đọc nguyên nhân. Trong cùng một ngày, lập chứng từ nhập, mua trước chứng từ xuất, bán: AMIS tính tồn theo thứ tự lập, lập ngược thứ tự thì báo xuất vượt tồn dù cuối ngày đủ hàng.
+
+| Phân hệ | Danh sách | Loại chứng từ xử lý tại màn hình đề nghị |
+|---|---|---|
+| Kho | Nhập kho, Xuất kho, Chuyển kho, Kiểm kê | Mỗi danh sách một loại |
+| Bán hàng | Bán hàng | Bán hàng, Đơn hàng, Hóa đơn bán hàng, Bán trả lại, Bán giảm giá |
+| Mua hàng | Mua hàng | Mua hàng, Mua dịch vụ, Mua trả lại, Mua giảm giá, Đơn mua hàng |
+| Tiền mặt | Thu, chi tiền | Phiếu thu, Phiếu chi |
+| Tiền gửi | Thu, chi tiền | Thu tiền gửi, chi tiền gửi |
+| Tổng hợp | Chứng từ nghiệp vụ khác | Chứng từ khác |
 
 Không gửi lại chứng từ khi chưa thấy trong danh sách chứng từ: gửi lại tạo ra hai đề nghị trùng nhau. Danh mục (kho, hàng hóa, khách hàng) vào phần mềm sau khoảng một phút, không cần thao tác này.
 
-Quy trình đã được kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử với phiếu nhập kho (gồm hàng nhập theo đơn vị quy đổi) và chứng từ bán dịch vụ. Các loại chứng từ khác cần chạy thử trước khi triển khai.
+Đề nghị gửi nhầm và chưa lập thành chứng từ có thể xóa qua Claude nếu vai trò có quyền xóa loại chứng từ đó. Tài khoản bị giới hạn theo kho chỉ xóa được đề nghị do chính mình gửi. MISA không có API đọc lại đề nghị, vì vậy cần mở màn hình đề nghị để xác nhận. Đề nghị đã lập thành chứng từ phải xử lý trực tiếp trên AMIS Kế toán.
+
+Quy trình đã được kiểm chứng ngày 30 và 31/12/2026 trên AMIS Kế toán dùng thử với đủ 19 loại chứng từ, mỗi loại một chứng từ mẫu bằng đồng Việt Nam; tồn kho và công nợ sau khi ghi sổ khớp số tính trước. Trường hợp ngoại tệ, nhập khẩu, chiết khấu và lệnh xóa đề nghị chưa chạy thử trên dữ liệu thật.
 
 Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
 
