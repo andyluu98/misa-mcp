@@ -18,6 +18,8 @@ Dùng tài khoản cá nhân:
 
 Dùng tài khoản Team hoặc Enterprise của công ty: người sở hữu tổ chức thêm địa chỉ kết nối một lần tại https://claude.ai/admin-settings/connectors. Sau đó mỗi nhân viên mở danh sách connector, chọn **Connect** và đăng nhập bằng mã của riêng mình.
 
+> **Không dán mã cá nhân vào ô Bearer (hoặc request header) khi thêm connector cho cả tổ chức.** Claude sẽ dùng một mã đó cho mọi thành viên: ai cũng có quyền của chủ mã và nhật ký chỉ ghi một tên. Ô này chỉ phù hợp khi từng người tự thêm connector vào tài khoản cá nhân của mình. Muốn đổi cách đăng nhập, gỡ connector rồi thêm lại.
+
 Tên nút có thể thay đổi theo phiên bản Claude (đối chiếu tài liệu Claude ngày 30/12/2026).
 
 ## 2. Kết nối trên Claude Code
