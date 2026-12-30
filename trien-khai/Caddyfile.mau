@@ -10,6 +10,7 @@
 	}
 }
 
+# Khối dưới đây được script lặp lại cho từng công ty trên máy, mỗi công ty một tên miền và một cổng nội bộ.
 misa.congty.vn {
 	request_body {
 		max_size 1MB
