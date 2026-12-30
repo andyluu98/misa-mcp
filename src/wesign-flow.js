@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import { misaMsg } from "./auth.js";
 import { api, payload, pick, failed } from "./esign-flow.js";
-import { getFile, addFile } from "./sessions.js";
+import { getFile, addFile, heavy } from "./sessions.js";
 
 const wesign = (method, p, body, opts) => api("WESIGN", method, `/wesign/v1${p}`, body, opts);
 const bad = (what, res) => new Error(what + misaMsg(res));
@@ -51,7 +51,7 @@ export const flowPreview = ({ f, a, people }) => ({
 export const flowMessage = (plan) => {
   const v = flowPreview(plan);
   return ["GỬI TÀI LIỆU RA NGOÀI để mời ký qua WeSign?", `Tệp: ${v.tep} (${v.kich_thuoc} byte)`, `SHA-256: ${v.sha256}`, `Tên tài liệu: ${v.ten_tai_lieu}`, `Người gửi: ${v.email_nguoi_gui}`, `Hạn ký: ${v.han_ky}; ${v.thu_tu}`,
-    `Người nhận (${v.nguoi_nhan.length}):`, ...v.nguoi_nhan.map((p, i) => `  ${i + 1}. ${p.luot ? `[lượt ${p.luot}] ` : ""}${p.ten} <${p.email}>${p.dien_thoai ? `, ${p.dien_thoai}` : ""}, ${p.vai_tro}`), `Tiêu đề email: ${v.tieu_de_email}`, `Nội dung email: ${v.noi_dung_email}`].join("\n");
+    `Người nhận (${v.nguoi_nhan.length}):`, ...v.nguoi_nhan.map((p, i) => `  ${i + 1}. ${p.luot ? `[lượt ${p.luot}] ` : ""}${p.ten} <${p.email}>${p.dien_thoai ? `, ${p.dien_thoai}` : ""}, ${[p.vai_tro, p.chuc_vu, p.ma_so_thue && `mã số thuế ${p.ma_so_thue}`, p.bat_buoc_ky_so && "bắt buộc ký số", p.vi_tri_ky && `ký tại ${Array.isArray(p.vi_tri_ky) ? p.vi_tri_ky.map((x) => `trang ${x.trang} (${x.x}, ${x.y})`).join(", ") : p.vi_tri_ky}`].filter(Boolean).join(", ")}`), `Tiêu đề email: ${v.tieu_de_email}`, `Nội dung email: ${v.noi_dung_email}`].join("\n");
 };
 const area = (v, p, req) => ({ positionX: v.x, positionY: v.y, width: v.rong ?? 200, height: v.cao ?? 100, page: v.trang, priority: p.priority, level: p.level, isRequiredDigitalSignature: !!req });
 
@@ -60,7 +60,7 @@ export async function sendFlow({ f, a, people }, beforeSend) {
   const form = new FormData();
   form.append("Data", JSON.stringify([{ listSign: people.filter((p) => p.khoa).map((p) => ({ KEY: p.khoa, WIDTH: 200, HEIGHT: 100, PARTICIPANTID: p.id })) }]));
   form.append("Files", new Blob([f.buf], { type: f.loai === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }), f.ten);
-  const up = await wesign("POST", "/File/upload", form, { retry: false });
+  const up = await heavy(() => wesign("POST", "/File/upload", form, { retry: false }));
   const u0 = payload(up), u = Array.isArray(u0) ? u0[0] : u0;
   const objectId = pick(u, "objectId");
   if (failed(up) || pick(u, "isSuccess") === false || typeof objectId !== "string" || !objectId) throw bad("Không tải được tệp lên WeSign. Chưa gửi cho ai.", up);
@@ -128,7 +128,8 @@ export async function cancel(p, beforeSend) {
 
 // ---- Tai ban da ky ----
 const EXT = [["PK\u0003\u0004", ".zip"], ["%PDF", ".pdf"]];
-export async function download({ tai_lieu, ma_tep }) {
+export const download = (a) => heavy(() => downloadNow(a));
+async function downloadNow({ tai_lieu, ma_tep }) {
   let ten = "tai-lieu";
   if (tai_lieu) {
     const [d] = await status({ tai_lieu: [tai_lieu] });
@@ -165,7 +166,7 @@ export async function batchPlan(a) {
   });
   return { a, rows, people };
 }
-export const batchSpec = ({ a }) => ({ viec: "wesign_lo", a });
+export const batchSpec = ({ a, people }) => ({ viec: "wesign_lo", a, people }); // nguoi co san trong mau doi sau khi xem truoc thi phai xem lai
 export const batchPreview = ({ a, rows, people }) => ({ hanh_dong: `GỬI RA NGOÀI: tạo ${rows.length} tài liệu từ mẫu và MISA tự gửi email mời ký cho người nhận.`, mau: a.mau, ten_lo: a.ten_lo, nguoi_co_san_trong_mau: people, dong: rows });
 export const batchMessage = ({ a, rows, people }) => [`GỬI RA NGOÀI ${rows.length} tài liệu tạo từ mẫu qua WeSign?`, `Tên lô: ${a.ten_lo}`, `Mẫu: ${a.mau}`, `Người có sẵn trong mẫu: ${people.map((p) => `${p.ten || ""} <${p.email || "điền theo dòng"}>`).join("; ") || "không có"}`, ...rows.map((r, i) => `${i + 1}. ${Object.entries(r).map(([k, v]) => `${k}=${v}`).join("; ")}`)].join("\n");
 export async function sendBatch({ a, rows }, beforeSend) {

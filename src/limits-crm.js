@@ -115,9 +115,10 @@ const LINKS = {
 };
 // Ma ghi vao CRM hoac dung de tim: khong ky tu an, chu toan do rong, khoang trang thua, de hai ma trong giong nhau khong thanh hai ma khac.
 // Khoang trang don o giua va ky tu dac biet (& , ; = % ...) di qua duoc: index.js ma hoa URL nen khong chen duoc tham so. Ma co khoang trang con phai khac moi ma bo khoang trang (codeFree).
+// Chi chu Latin va chu so 0-9: dau ghep vo hinh, chu so he khac (٢), chu Nga, Hy Lap trong giong Latin co the bi CRM coi la trung ma cua nguoi khac. Tra ve dang NFC.
 function codeText(g, v, label) {
-  const s = scalar(v) ? String(v) : "";
-  if (s.length > 100 || !/^[\p{L}\p{N}#([][\p{L}\p{M}\p{N}._\/@+:#()[\]&,;=%!*'~|?$-]*(?: [\p{L}\p{M}\p{N}._\/@+:#()[\]&,;=%!*'~|?$-]+)*$/u.test(s) || s.normalize("NFKC") !== s.normalize("NFC")) throw deny(g, `${label} phải là mã viết liền hoặc cách nhau đúng một khoảng trắng ở giữa: chữ, số và các dấu . _ - / @ + : # ( ) [ ] & , ; = % ! * ' ~ | ? $, tối đa 100 ký tự, không có khoảng trắng thừa hay ký tự ẩn.`);
+  const s = (scalar(v) ? String(v) : "").normalize("NFC");
+  if (s.length > 100 || !/^[\p{Script=Latin}0-9#([][\p{Script=Latin}0-9._\/@+:#()[\]&,;=%!*'~|?$-]*(?: [\p{Script=Latin}0-9._\/@+:#()[\]&,;=%!*'~|?$-]+)*$/u.test(s) || s.normalize("NFKC") !== s) throw deny(g, `${label} phải là mã viết liền hoặc cách nhau đúng một khoảng trắng ở giữa: chữ Latin (kể cả tiếng Việt), số 0-9 và các dấu . _ - / @ + : # ( ) [ ] & , ; = % ! * ' ~ | ? $, tối đa 100 ký tự, không có khoảng trắng thừa hay ký tự ẩn.`);
   return s;
 }
 const sameCode = (a, b) => String(a).normalize("NFKC").toLowerCase() === String(b).normalize("NFKC").toLowerCase();
@@ -158,7 +159,7 @@ async function codeFree(g, nguoi, get, absent, res, code, id) {
   if (!r || r.het <= Date.now()) refused.set(nguoi, (r = { n: 0, het: Date.now() + REFUSED_MS }));
   if (r.n >= MAX_REFUSED) throw deny(g, "Đã bị từ chối nhiều lần khi ghi mã trên CRM. Tạm dừng ghi bản ghi có mã trong 1 giờ; bỏ trống mã để CRM tự sinh, hoặc báo quản trị.");
   r.n++; // tinh truoc khi hoi CRM, dung duoc thi tra lai: gui nhieu lenh cung luc khong vuot duoc gioi han
-  for (const v of new Set([code, code.replace(/ /g, "")].flatMap((x) => [x, x.toUpperCase(), x.toLowerCase()]))) {
+  for (const v of new Set([code, code.replace(/ /g, "")].flatMap((x) => [x, x.toUpperCase(), x.toLowerCase()]).flatMap((x) => [x, x.normalize("NFD")]))) {
     const x = await get(`/amiscrm/v1/${PATH[res]}/code`, { code: v });
     // Them moi: CRM phai noi ro khong co dong nao. Sua: chi duoc thay chinh ban ghi dang sua. Khong doc duoc = khong cho.
     if ((await absent(x, v)) || (id && x.rows?.length && x.rows.every((y) => isObj(y) && exact(y, "id", id)))) continue;
@@ -178,8 +179,9 @@ function writePlan(g, res, method, body) {
     checkFields(g, res, it, label);
     if (create ? !empty(it.id) : empty(it.id)) throw deny(g, create ? `${label}: thêm mới không được ghi id. Muốn sửa bản ghi có sẵn thì dùng API sửa.` : `${label} thiếu id.`);
     const keys = create ? [] : [`id ${idText(g, it.id)}`];
-    if (!empty(it[CODE[res]])) keys.push(`ma ${codeKey(codeText(g, it[CODE[res]], `${label}: ${CODE[res]}`))}`);
-    for (const [k] of LINKS[res]) if (!empty(it[k])) codeText(g, it[k], `${label}: ${k}`);
+    it = { ...it };
+    for (const k of [CODE[res], ...LINKS[res].map(([x]) => x)]) if (!empty(it[k])) { const s = codeText(g, it[k], `${label}: ${k}`); if (typeof it[k] === "string") it[k] = s; }
+    if (!empty(it[CODE[res]])) keys.push(`ma ${codeKey(it[CODE[res]])}`);
     for (const k of keys) { if (seen.has(k)) throw deny(g, `${label} trùng ID hoặc mã với bản ghi khác trong cùng lệnh.`); seen.add(k); }
     return setOwner(g, it, label, create);
   });

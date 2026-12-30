@@ -24,9 +24,10 @@ export const owner = () => als.getStore() || PERSONAL;
 
 export function box() {
   const o = owner();
+  // Kiem nguoi goi TRUOC khi dong vao ngan: lenh con chay cua ma cu khong duoc xoa ngan cua ma moi.
+  if (!o.alive()) throw new Error("Tài khoản đã bị khóa hoặc mã cá nhân đã đổi. Phiên ký số đã bị hủy.");
   let b = boxes.get(o.key);
   if (b && (b.owner.ver !== o.ver || !b.owner.alive())) { boxes.delete(o.key); b = null; }
-  if (!o.alive()) throw new Error("Tài khoản đã bị khóa hoặc mã cá nhân đã đổi. Phiên ký số đã bị hủy.");
   if (!b) boxes.set(o.key, (b = { owner: o, files: new Map(), jobs: new Map(), preps: new Map() }));
   return b;
 }
@@ -35,6 +36,7 @@ export const peek = () => { try { return box(); } catch { return null; } };
 
 export function saveSession(code, { headers, exp, refresh, user }, { renew } = {}) {
   const o = owner(), b = box();
+  if (renew && b[code] !== renew) return b[code]; // trong luc lam moi token, nguoi dung da dang nhap lai: giu phien moi hon
   const cap = o.personal ? Infinity : (renew ? renew.cap : Date.now() + SERVER_SESSION_MS);
   b[code] = { headers, refresh, user: user ?? renew?.user, cap, exp: Math.min(exp, cap), at: Date.now() };
   // Doi tai khoan ky: ban xem truoc lam bang tai khoan cu khong con dung duoc.
@@ -47,7 +49,7 @@ export function dropSession(code) { const b = peek(); if (b) delete b[code]; }
 // ---- Tep ----
 export const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 // Tinh ca ban tep MISA tra ve luc bam (documentBytes) dang giu cho cac giao dich ky.
-const bytesOf = (b) => [...b.files.values()].reduce((a, f) => a + f.buf.length, 0) + [...b.preps.values(), ...b.jobs.values()].reduce((a, x) => a + x.docs.reduce((n, d) => n + String(d.hash?.documentBytes ?? "").length, 0), 0);
+const bytesOf = (b) => [...b.files.values()].reduce((a, f) => a + f.buf.length, 0) + (b.up?.size || 0) + [...b.preps.values(), ...b.jobs.values()].reduce((a, x) => a + x.docs.reduce((n, d) => n + String(d.hash?.documentBytes ?? "").length, 0), 0);
 export function prune() {
   const now = Date.now();
   for (const [k, b] of boxes) {
@@ -56,7 +58,8 @@ export function prune() {
     for (const [id, f] of b.files) if (f.exp <= now) b.files.delete(id);
     for (const [id, j] of b.jobs) if (j.exp <= now) b.jobs.delete(id);
     for (const [id, p] of b.preps) if (p.exp <= now) b.preps.delete(id);
-    if (!b.ESIGN && !b.WESIGN && !b.files.size && !b.jobs.size && !b.preps.size) boxes.delete(k);
+    if (b.up?.exp <= now) delete b.up;
+    if (!b.up && !b.ESIGN && !b.WESIGN && !b.files.size && !b.jobs.size && !b.preps.size) boxes.delete(k);
   }
 }
 // Ten tep an toan: chi ten, khong duong dan, khong ky tu dieu khien hay dao chieu chu (ten gia dang "...fdp.exe").
@@ -64,7 +67,7 @@ export function cleanFileName(raw) {
   let n = path.win32.basename(String(raw || "").normalize("NFC")).replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF<>:"/\\|?*]/g, "_").trim().replace(/^\.+/, "");
   const ext = path.extname(n).toLowerCase();
   n = path.basename(n, path.extname(n)).slice(0, 80).trim() || "tep";
-  return n + ext;
+  return (n + ext).replace(/\p{Cs}/gu, "_"); // nua ky tu ghep do cat: lam hong viec ma hoa ten luc tai ve
 }
 const isXml = (buf) => /^\s*<[?A-Za-z!_]/.test(buf.subarray(0, 200).toString("utf8").replace(/^\uFEFF/, ""));
 const KINDS = {
@@ -93,6 +96,18 @@ export function assertRoom(extra) {
   const b = box();
   if (b.files.size >= MAX_USER_FILES || bytesOf(b) + extra > MAX_USER_BYTES) throw new Error("Kho tệp tạm của anh/chị đã đầy. Xóa bớt tệp bằng công cụ ky_so_tep (viec: xoa) rồi thử lại.");
   if ([...boxes.values()].reduce((a, x) => a + bytesOf(x), 0) + extra > MAX_ALL_BYTES) throw new Error("Bộ nhớ tạm của máy chủ đang đầy. Thử lại sau ít phút.");
+}
+// Gui tep len MISA, nhan tep ve: moi lan nhan ban tep nhieu lan trong bo nho. Moi nguoi mot viec, ca may chu hai viec; viec khac cho toi luot.
+const MAX_HEAVY = 2, HEAVY_WAIT_MS = 45e3;
+let heavyNow = 0;
+export async function heavy(fn) {
+  const b = box(), until = Date.now() + HEAVY_WAIT_MS;
+  while (b.ban || heavyNow >= MAX_HEAVY) {
+    if (Date.now() > until) throw new Error("Máy chủ đang xử lý các tệp khác. Thử lại sau ít phút.");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  b.ban = true; heavyNow++;
+  try { return await fn(); } finally { b.ban = false; heavyNow--; }
 }
 // nguon: "goc" (nguoi dung dua vao) hoac "ket_qua" (tep da ky).
 export function addFile({ ten, buf, nguon = "goc", loai, thu_muc, kieu }) {

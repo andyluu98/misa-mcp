@@ -13,19 +13,25 @@ const TICKET_MS = 10 * 60e3, FILE_TICKET_MS = 30 * 60e3, WEB_MS = 30 * 60e3;
 const CHUNK = 700 * 1024; // Caddy mau chan than yeu cau tren 1 MB nen trang gui tep theo tung khuc
 const random = () => crypto.randomBytes(32).toString("base64url");
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
-const tickets = new Map(); // bam(duong dan) -> { owner, viec, exp, ... }
+const MAX_WEBS = 5; // phien trinh duyet cung luc cua mot nguoi
+const tickets = new Map(); // bam(duong dan) -> { owner, viec, exp, duoc, ... }
 const webs = new Map(); // bam(cookie) -> { owner, csrf, exp }
 let origin = null;
 
-const prune = () => { const now = Date.now(); for (const m of [tickets, webs]) for (const [k, v] of m) if (v.exp <= now || !v.owner.alive()) m.delete(k); };
+// Con han, ma ca nhan chua doi, va nguoi do VAN con quyen da dung de xin duong dan.
+const live = (t) => !!t && t.exp > Date.now() && t.owner.alive() && t.duoc();
+let pruned = 0;
+// Moi muc phai doc kho nhan vien nen chi don moi giay mot lan: nguoi ngoai goi lien tuc khong lam nghen may chu. Quyen van kiem lai o tung lan dung.
+const prune = () => { const now = Date.now(); if (Math.abs(now - pruned) < 1000) return; pruned = now; for (const m of [tickets, webs]) for (const [k, v] of m) if (v.exp <= now || !v.owner.alive()) m.delete(k); };
 // viec: "esign" | "wesign" | "tai-len" | "tai-xuong"
-export function makeLink(owner, viec, extra = {}) {
+// duoc() = nguoi nay con quyen khong, hoi lai moi lan dung duong dan.
+export function makeLink(owner, viec, duoc, extra = {}) {
   if (!origin || owner.personal) throw new Error("Chức năng này chỉ có ở chế độ máy chủ.");
   prune();
   const mine = [...tickets].filter(([, t]) => t.owner.key === owner.key);
   if (mine.length >= 20) tickets.delete(mine[0][0]);
   const id = random();
-  tickets.set(hash(id), { owner, viec, exp: Date.now() + (viec === "tai-xuong" ? FILE_TICKET_MS : TICKET_MS), ...extra });
+  tickets.set(hash(id), { owner, viec, duoc, exp: Date.now() + (viec === "tai-xuong" ? FILE_TICKET_MS : TICKET_MS), ...extra });
   return `${origin}/ky-so/${id}`;
 }
 
@@ -58,7 +64,7 @@ export function mountSigning(app, { store, audit, page, esc, publicUrl, fails })
   // Tim duong dan va kiem dung nguoi. Tra ve null khi da tu tra loi.
   const open = (req, res, { post } = {}) => {
     const t = tickets.get(hash(req.params.ve));
-    if (!t || t.exp <= Date.now() || !t.owner.alive()) { gone(res); return null; }
+    if (!live(t)) { gone(res); return null; }
     if (post && !sameSite(req)) { page(res, 403, "Yêu cầu bị từ chối", "<p>Biểu mẫu không được gửi từ trang này.</p>"); return null; }
     const w = webOf(req);
     if (!w || w.owner.key !== t.owner.key) {
@@ -81,7 +87,7 @@ export function mountSigning(app, { store, audit, page, esc, publicUrl, fails })
   }
   app.post("/ky-so/:ve/ma", form, (req, res) => {
     const t = tickets.get(hash(req.params.ve));
-    if (!t || t.exp <= Date.now()) return gone(res);
+    if (!live(t)) return gone(res);
     if (!sameSite(req)) return page(res, 403, "Yêu cầu bị từ chối", "<p>Biểu mẫu không được gửi từ trang này.</p>");
     const u = store.verifyCode(one(req.body?.ma));
     if (!u) {
@@ -95,7 +101,8 @@ export function mountSigning(app, { store, audit, page, esc, publicUrl, fails })
       return page(res, 403, "Đường dẫn này không phải của anh/chị", "<p>Đường dẫn được cấp cho người khác nên đã bị hủy. Nếu có người gửi đường dẫn này cho anh/chị, hãy báo quản trị công ty.</p>");
     }
     const c = random();
-    if (webs.size >= 5000) webs.delete(webs.keys().next().value);
+    const mine = [...webs].filter(([, w]) => w.owner.key === t.owner.key);
+    if (mine.length >= MAX_WEBS) webs.delete(mine[0][0]); // nhap ma nhieu lan chi day phien cua chinh minh
     webs.set(hash(c), { owner: ownerFor(store, u.id), csrf: random(), exp: Date.now() + WEB_MS });
     // Lax: WeSign chuyen trinh duyet tu trang MISA ve day nen Strict se lam mat cookie. Moi lenh gui bieu mau deu kiem nguon va ma csrf.
     res.set("Set-Cookie", `${COOKIE}=${c}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${WEB_MS / 1000}${https ? "; Secure" : ""}`);
@@ -203,7 +210,7 @@ catch(e){say(e.message);$("gui").disabled=false}};`);
   app.get("/ky-so-ve/:state", async (req, res, next) => {
     try {
       const w = webOf(req), hit = [...tickets].find(([, t]) => t.viec === "wesign" && t.state && hash(t.state) === hash(req.params.state));
-      if (!hit || !w || w.owner.key !== hit[1].owner.key || hit[1].busy) return gone(res);
+      if (!hit || !live(hit[1]) || !w || w.owner.key !== hit[1].owner.key || hit[1].busy) return gone(res);
       const t = hit[1], sid = sidOf(Object.entries(req.query).find(([k]) => k.toLowerCase() === "sid")?.[1]);
       t.busy = true; t.state = null; // mot lan
       try {
@@ -220,28 +227,37 @@ catch(e){say(e.message);$("gui").disabled=false}};`);
   });
 
   // ---- Tep ----
-  app.post("/ky-so/:ve/tep", express.raw({ type: "application/octet-stream", limit: "1mb", inflate: false }), (req, res) => {
-    const json = (status, o) => res.status(status).json(o);
-    const t = tickets.get(hash(req.params.ve)), w = webOf(req);
-    if (!t || t.viec !== "tai-len" || !w || w.owner.key !== t.owner.key) return json(404, { loi: "Đường dẫn không còn hiệu lực." });
-    if (!sameSite(req) || one(req.headers["x-csrf"]) !== w.csrf) return json(403, { loi: "Yêu cầu bị từ chối." });
+  const json = (res, status, o) => res.status(status).json(o);
+  // Kiem nguoi gui TRUOC khi nhan than yeu cau: nguoi ngoai khong bat may chu giu du lieu duoc.
+  const mayUpload = (req, res, next) => {
+    const t = tickets.get(hash(req.params.ve)), w = webOf(req), no = (status, loi) => { res.set("Connection", "close"); json(res, status, { loi }); };
+    if (!live(t) || t.viec !== "tai-len" || !w || w.owner.key !== t.owner.key) return no(404, "Đường dẫn không còn hiệu lực.");
+    if (!sameSite(req) || one(req.headers["x-csrf"]) !== w.csrf) return no(403, "Yêu cầu bị từ chối.");
+    next();
+  };
+  app.post("/ky-so/:ve/tep", mayUpload, express.raw({ type: "application/octet-stream", limit: "1mb", inflate: false }), (req, res) => {
+    const ve = hash(req.params.ve), t = tickets.get(ve);
+    if (!live(t)) return json(res, 404, { loi: "Đường dẫn không còn hiệu lực." });
     try {
       as(t, () => {
         const at = Number(req.headers["x-vi-tri"]), size = Number(req.headers["x-kich-thuoc"]), ten = cleanFileName(decodeURIComponent(one(req.headers["x-ten-tep"])));
         if (!Number.isInteger(size) || size < 1 || size > MAX_FILE) throw new Error("Kích thước tệp không hợp lệ.");
         if (!FILE_EXT.some((e) => ten.endsWith(e))) throw new Error(`Chỉ nhận tệp ${FILE_EXT.join(", ")}.`);
-        if (at === 0) { assertRoom(size); for (const x of tickets.values()) if (x.owner.key === t.owner.key) delete x.up; /* moi nguoi mot lan tai do dang */ t.up = { ten, size, parts: [], n: 0 }; }
-        if (!t.up || t.up.n !== at || t.up.size !== size || t.up.ten !== ten || !Buffer.isBuffer(req.body) || !req.body.length || at + req.body.length > size) { delete t.up; throw new Error("Tệp tải lên bị đứt đoạn. Bấm tải lên lại."); }
-        t.up.parts.push(req.body); t.up.n += req.body.length;
-        if (t.up.n < size) return json(200, { nhan: t.up.n });
-        const buf = Buffer.concat(t.up.parts); delete t.up;
+        const b = box();
+        if (at === 0) { delete b.up; assertRoom(size); b.up = { ve, ten, size, parts: [], n: 0, exp: Date.now() + TICKET_MS }; } // moi nguoi mot lan tai do dang
+        const up = b.up;
+        if (up?.ve !== ve || up.n !== at || up.size !== size || up.ten !== ten || !Buffer.isBuffer(req.body) || !req.body.length || at + req.body.length > size) { if (up?.ve === ve) delete b.up; throw new Error("Tệp tải lên bị đứt đoạn. Bấm tải lên lại."); }
+        up.parts.push(req.body); up.n += req.body.length;
+        if (up.n < size) return json(res, 200, { nhan: up.n });
+        delete b.up;
+        const buf = Buffer.concat(up.parts);
         const f = addFile({ ten, buf });
-        tickets.delete(hash(req.params.ve));
+        tickets.delete(ve);
         log(t, "dua_tep_vao", { tep: f.ten, sha256: f.sha, ip: req.ip });
         const v = fileView(f);
-        json(200, { tep: v.tep, ten: v.ten, sha256: v.sha256 });
+        json(res, 200, { tep: v.tep, ten: v.ten, sha256: v.sha256 });
       });
-    } catch (e) { json(400, { loi: e instanceof URIError ? "Tên tệp không hợp lệ." : e.message }); }
+    } catch (e) { json(res, 400, { loi: e instanceof URIError ? "Tên tệp không hợp lệ." : e.message }); }
   });
   app.get("/ky-so/:ve/tep", (req, res) => {
     const c = open(req, res);
