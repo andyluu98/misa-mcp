@@ -346,14 +346,17 @@ export async function readPages({ count, make, fromZero }, send) {
   if (loi && !rows.length) return { ...last, het, loi, read };
   return { status: 200, data: { success: true, data: rows }, het, loi, read };
 }
-// Doc CRM bang quyen cua he thong, chi de kiem pham vi truoc khi gui; khong tra ve cho nguoi dung. rows = null: khong doc duoc.
+// Doc CRM bang quyen cua he thong, chi de kiem pham vi truoc khi gui; khong tra ve cho nguoi dung.
+// rows = null: khong doc duoc. trong = CRM bao thanh cong va tra danh sach rong (khac voi khong doc duoc).
 async function crmGet(path, query) {
   const r = await callMisa({ product: "AMISCRM", method: "GET", path, query }, { internal: true });
-  return { rows: r.http_status === 200 ? rowsOf(r.response) : null };
+  const rows = r.http_status === 200 ? rowsOf(r.response) : null, d = r.response;
+  return { rows, trong: rows?.length === 0 && Array.isArray(d.data ?? d.Data) && [true, "true"].includes(d.success ?? d.Success) };
 }
 
 // ---- Danh muc kho hien tai tren MISA ----
-export const PLACE_LISTS = { AMISKT: ["AMISKT:14", "AMISKT:11"], ASP: ["ASP:4", "ASP:6"] }; // [kho, co cau to chuc]
+// San pham -> data_type -> API. 3 = kho, 6 = co cau to chuc, 8 = tai khoan ngan hang (ASP khong co).
+export const PLACE_LISTS = { AMISKT: { 3: "AMISKT:14", 6: "AMISKT:11", 8: "AMISKT:16" }, ASP: { 3: "ASP:4", 6: "ASP:6" } };
 // Doc het mot danh muc: toi khi MISA khong tra them dong moi, vi MISA co the tra it dong hon so yeu cau.
 export async function readAllRows(id, data_type, ten, keyOf) {
   const seen = new Map();
@@ -368,25 +371,20 @@ export async function readAllRows(id, data_type, ten, keyOf) {
   }
   throw new Error(`Danh mục ${ten} quá dài, chưa đọc hết.`);
 }
-// Gioi han luu id va ma kho luc quan tri dat. Ma co the da duoc MISA gan cho kho khac: truoc khi gui chung tu phai doi chieu lai.
-const STOCK_MS = 60000;
-const stockLists = new Map(); // san pham -> { exp, rows: Promise }
-async function checkStocks(code, kho) {
-  if (!kho?.length) return;
-  let c = stockLists.get(code);
+// Danh muc dung de doi chieu truoc khi gui chung tu, nho dem 60 giay de khong goi MISA qua nhieu.
+const LIST_MS = 60000;
+const lists = new Map(); // "san pham|data_type" -> { exp, rows: Promise }
+const LIST_KEY = { 3: (x) => x?.stock_id, 6: (x) => x?.organization_unit_id || x?.branch_id, 8: (x) => JSON.stringify(x) };
+function dictRows(code, data_type) {
+  const id = PLACE_LISTS[code]?.[data_type], key = `${code}|${data_type}`;
+  if (!id) return Promise.reject(new Error("Sản phẩm không có danh mục này."));
+  let c = lists.get(key);
   if (!c || c.exp <= Date.now()) {
-    c = { exp: Date.now() + STOCK_MS, rows: readAllRows(PLACE_LISTS[code][0], 3, "kho", (x) => x?.stock_id) };
-    stockLists.set(code, c);
-    c.rows.catch(() => { if (stockLists.get(code) === c) stockLists.delete(code); });
+    c = { exp: Date.now() + LIST_MS, rows: readAllRows(id, data_type, "đối chiếu", LIST_KEY[data_type]) };
+    lists.set(key, c);
+    c.rows.catch(() => { if (lists.get(key) === c) lists.delete(key); });
   }
-  const again = "Lệnh KHÔNG được gửi.";
-  let rows;
-  try { rows = await c.rows; } catch { throw new PermissionError(`Không đọc được danh mục kho trên MISA nên chưa đối chiếu được kho trong chứng từ. ${again} Thử lại sau; nếu vẫn lỗi thì báo quản trị của công ty.`); }
-  const low = (v) => String(v ?? "").toLowerCase();
-  for (const p of kho) {
-    const same = rows.filter((x) => low(x.stock_id) === low(p.id) || low(x.stock_code) === low(p.ma));
-    if (same.length !== 1 || low(same[0].stock_id) !== low(p.id) || String(same[0].stock_code) !== p.ma) throw new PermissionError(`Kho ${p.ma} trên MISA đã đổi mã, bị xóa hoặc mã này đang dùng cho kho khác so với lúc đặt giới hạn. ${again} Nhờ quản trị của công ty kiểm tra và chạy lại lệnh gioi-han cho tài khoản này.`);
-  }
+  return c.rows;
 }
 
 const USED_MSG = "confirm_token này đã được dùng (hoặc đang được xử lý) nên MCP KHÔNG cấp mã mới và KHÔNG ghi lại. Nếu thật sự muốn ghi lần nữa, gọi lại KHÔNG kèm confirm_token để xem trước mới, rồi xin người dùng đồng ý lại.";
@@ -584,6 +582,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const base = {}; // phan khong doi cua lenh, dung lai khi loc du lieu tra ve
   const permission = (final) => (internal ? null : checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers, final, base }));
   if (!read && who()) audit.noi_dung = summarizeWrite(body);
+  const checkWith = (gui) => ({ get: crmGet, rows: (t) => dictRows(code, t), gui, nguoi: who()?.id });
   const narrowed = permission(false);
   if (narrowed) { body = narrowed.body; query = narrowed.query ?? query; } // da ep pham vi
   const guarded = !read && isAmisktWrite(code, guardPath);
@@ -601,9 +600,9 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     if (narrowed?.refs) { own = ownRefs(who().id, code, body); body = own.body; }
     if (guarded) ({ body, notes } = await prepareBody(guardPath, body, code === "ASP" ? aspReadDict : amisktReadDict));
     if (own) notes.push("Mã gốc chứng từ (org_refid) do hệ thống tự đặt; refid, ref_detail_id do người gọi ghi đã được bỏ.");
-    const now = guarded ? permission(true) : null; // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
-    if (now) await checkStocks(code, now.kho);
-    if (!guarded) await narrowed?.check?.(crmGet);
+    const now = guarded ? permission(true) : narrowed; // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
+    if (now) body = now.body; // chi nhanh cua phieu con theo chi nhanh vua dien
+    await now?.check?.(checkWith(false));
     // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
@@ -663,9 +662,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
   let sending = null;
   if (!read && who()) {
-    const plan = permission(true);
-    if (own) await checkStocks(code, plan?.kho);
-    await plan?.check?.(crmGet); // chu so huu co the da doi trong luc cho xac nhan
+    await permission(true)?.check?.(checkWith(true)); // kho, chu so huu co the da doi trong luc cho xac nhan
     sending = permission(true); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay, doi vai tro hoac doi gioi han
     if (own && !own.claim()) return { executed: false, error: "Chứng từ giống hệt vừa được gửi hoặc bản xem trước đã quá hạn. Lệnh KHÔNG được gửi lần nữa. Kiểm tra trên MISA; nếu thật sự cần lập thêm một chứng từ giống hệt thì gọi lại để xem trước mới." };
     if (own) who().remember(body.voucher.map((v) => ({ id: v.org_refid, loai: v.voucher_type, so: v.refno || v.refno_finance || v.org_refno })));
@@ -676,7 +673,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const hideWrite = read ? null : who()?.filters(code);
   // Chi lenh DOC moi duoc tu thu lai khi loi mang/429/5xx; lenh ghi khong bao gio tu gui lai (tranh trung).
   const send = (q, b) => request(m, `${PRODUCTS[code].base}${p}${qsOf(q)}`, { headers: H, body: m === "GET" ? undefined : b, retry: read });
-  if (read) await narrowed?.check?.(crmGet);
+  if (read) await narrowed?.check?.(checkWith(true));
   const res = narrowed?.pages ? await readPages(narrowed.pages, (x) => send(x.query ?? query, x.body ?? body)) : await send(query, body);
   const data = deepUnwrap(res.data);
   audit.http = res.status;

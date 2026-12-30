@@ -1,4 +1,5 @@
 // Vong 2: che bi mat (ranh gioi chu so, base64 boc ngoai, \uXXXX, % thuong, JSON long nhieu tang, mat khau ngan theo khoa).
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";

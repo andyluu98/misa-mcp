@@ -1,4 +1,5 @@
 // Tien ich dung chung cho bo test offline.
+import "./no-network.js";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -30,8 +31,11 @@ export async function startStub() {
   return Object.assign(stub, { url, close: () => new Promise((r) => server.close(r)) });
 }
 
+// Dung ngay neu dia chi MISA khong phai MISA gia lap tren chinh may nay.
+export function mustBeLocal(base) { if (new URL(base).hostname !== "127.0.0.1") throw new Error(`Dung kiem thu: dia chi MISA la ${base}, khong phai 127.0.0.1. Goi startAll() truoc khi nap bat ky tep nao trong src/.`); }
 // Khoi dong MCP server that qua stdio voi env sach (khong doc .env that).
 export async function startMcp(extraEnv = {}) {
+  if (extraEnv.MISA_BASE_URL !== undefined) mustBeLocal(extraEnv.MISA_BASE_URL);
   const base = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, MISA_ENV_FILE: NO_ENV_FILE };
   const client = new Client({ name: "misa-test", version: "1.0.0" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["src/index.js"], cwd: ROOT, env: { ...base, ...extraEnv } }));

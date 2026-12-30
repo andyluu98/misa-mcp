@@ -148,7 +148,7 @@ test("chung tu kho: moi dong phai ro kho va moi kho phai thuoc pham vi", async (
     phieu(7, [{ Stock_Code: A.ma }]), phieu(7, [line(A, { Stock_Id: C.id })]), phieu(7, [line(A, { StockId: C.id })]), phieu(7, [line(A, { Stock_Code: C.ma })]), phieu(7, [line(A, { from_stock_id: C.id })]), phieu(7, [line(A, { in_stock_code: C.ma })]), phieu(7, [line(A, { warehouse_code: C.ma })]), phieu(7, [line(A, { ma_kho: C.ma })]), phieu(7, [line(A, { [`stock${zw}_id`]: C.id })]), phieu(7, [line(A, { "ｓtock_id": C.id })]),
     phieu(8, [line(A)], { to_stock_id: C.id }), phieu(8, [line(A)], { stock_code: C.ma }), phieu(9, [move(A, C)]), phieu(9, [move(C, A)]), phieu(9, [line(A)]), phieu(9, [{ from_stock_code: A.ma }]), phieu(9, [move(A, B, { to_stock_id: C.id })]), phieu(9, [move(A, B)], { to_stock_code: C.ma }),
     phieu(19, [line(A)]), phieu(19, [line(A)], { stock_name: "Tất cả" }), phieu(19, [line(A)], { stock_code: C.ma }), phieu(19, [line(C)], { stock_code: A.ma }),
-    phieu(7, [line(A)], { branch_id: CN2.id }), phieu(7, [line(A)], { Branch_Id: CN2.id }), phieu(7, [line(A, { branch_id: CN2.id })]), phieu(8, [line(A)], { organization_id: CN2.id }), phieu(8, [line(A)], { organization_code: CN2.ma }), phieu(8, [line(A, { organization_unit_id: CN2.id })]), phieu(8, [line(A)], { organization_unit_code: CN2.ma }), phieu(7, [line(A)], { branch_code: CN2.ma }),
+    phieu(7, [line(A)], { branch_id: CN2.id }), phieu(7, [line(A)], { Branch_Id: CN2.id }), phieu(7, [line(A, { branch_id: CN2.id })]), phieu(8, [line(A)], { organization_id: CN2.id }), phieu(8, [line(A)], { organization_code: CN2.ma }), phieu(8, [line(A, { organization_unit_name: CN1.ten })]), phieu(7, [line(A)], { branch_code: CN2.ma }),
     phieu(7, [line(A)], { outward_dependent_refid: "x" }), phieu(8, [line(A, { in_transfer_refid: "x" })]), phieu(8, [line(A, { confronting_refid: "x" })]), phieu(8, [line(A, { Sa_Voucher_RefId: "x" })]), phieu(9, [move(A, B, { in_inward_no: "x" })]),
     { voucher: [...phieu(7, [line(A)]).voucher, ...phieu(7, [line(C)]).voucher] },
     { ...phieu(7, [line(A)]), dictionary: [{ dictionary_type: 5, stock_code: "MOI" }] }, { ...phieu(7, [line(A)]), dictionary: [{ dictionary_type: 3, inventory_item_code: "MOI" }] }, { ...phieu(7, [line(A)]), Dictionary: [{ dictionary_type: 5 }] },
@@ -225,13 +225,15 @@ test("tai lieu MISA: phieu mau cua ca bon loai chung tu kho dung duoc khi doi sa
   }
   assert.throws(() => check({ voucher: [{ voucher_type: 7, detail: [line(A)] }] }), /chưa ghi branch_id/);
   let n = 0;
+  const rows = async (t) => (t === 3 ? [A, B].map((k) => ({ stock_id: k.id, stock_code: k.ma })) : []);
   for (const k of ["in_inward", "in_outward", "in_transfer", "in_audit"]) {
     const d = src("amiskt-schema.json").vouchers[k], t = d.voucher_type;
     const base = () => ({ voucher_type: t, branch_id: CN1.id, ...(t === 19 ? { stock_code: A.ma } : {}), detail: [t === 9 ? move(A, B) : line(A)] });
     check({ voucher: [base()] });
     for (const f of [...d.header, ...d.detail, ...Object.values(d.sub).flat()]) if (/(stock|branch|organization|organization_unit)_(id|code)$/.test(f.name)) for (const at of ["dau", "dong"]) {
       const v = base(); (at === "dau" ? v : v.detail[0])[f.name] = C.ma; n++;
-      assert.throws(() => check({ voucher: [v] }), /phạm vi/, `${k}.${f.name} o ${at}`);
+      if (/organization_unit/.test(f.name)) await assert.rejects(check({ voucher: [v] }).check({ rows }), /phòng ban/, `${k}.${f.name} o ${at}`); // co the la phong ban: tra danh muc
+      else assert.throws(() => check({ voucher: [v] }), /phạm vi/, `${k}.${f.name} o ${at}`);
     }
   }
   assert.ok(n >= 24, String(n));

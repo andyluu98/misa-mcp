@@ -1,4 +1,5 @@
 // So luong theo don vi chinh (main_quantity): tu dien, bao mau thuan, chan khi khong chac. Khong goi MISA that.
+import "./no-network.js";
 import { test, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import os from "node:os";

@@ -92,9 +92,8 @@ export const limitedScopes = (g, action, l) => (!g ? l : (l.includes("*") ? Obje
 //   body, query  noi dung se gui (da ep pham vi)
 //   show(du lieu MISA tra ve, { http, het, loi }) = { response, note, bo, http } da loc
 //   pages        doc nhieu trang trong mot lenh (vi loc sau khi phan trang)
-//   kho          cac kho dung trong chung tu: phai doi chieu voi danh muc hien tai cua MISA truoc khi gui
 //   refs         he thong tu dat org_refid
-//   check(get)   kiem bang cach doc CRM ngay truoc khi gui, nem loi neu ngoai pham vi
+//   check({ get, rows, gui, nguoi })   kiem bang cach doc CRM (get) hoac danh muc MISA (rows), nem loi neu ngoai pham vi; gui = true: ngay truoc khi gui
 export function limitCall(g, call) {
   if (call.code === "AMISCRM") { const p = crmCall(g, call); if (p !== undefined) return p; }
   if (!g.kho) return null;

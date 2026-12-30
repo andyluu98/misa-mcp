@@ -9,7 +9,8 @@ const KHO = /^(.*?)_?(stock)_?(id|code|name)$/;
 const CHI_NHANH = /^(.*?)_?(branch|organization(?:_?unit)?)_?(id|code|name)$/;
 const PART = { id: "id", code: "ma", name: "ten" };
 // MISA that ghi id toan so 0 o truong kho khong dung (vd from_stock_id trong danh muc kho): coi nhu bo trong.
-const noPlace = (v) => empty(v) || /^[0-]{36}$/.test(v);
+const ZERO = /^0{8}-(0{4}-){3}0{12}$/;
+const noPlace = (v) => empty(v) || ZERO.test(v);
 // Tra ve Map(ten nhom -> [[phan, gia tri], ...]), chi gom gia tri khac rong. Nhom chinh ten la "stock" hoac "branch".
 function groups(o, re) {
   const out = new Map();
@@ -84,18 +85,30 @@ export function amisCall(g, { code, path, body, read, final = true, sent }) {
     if (!empty(body.dictionary) && !(Array.isArray(body.dictionary) && !body.dictionary.length)) throw deny(g, "Tài khoản bị giới hạn theo kho, chi nhánh nên không được tạo danh mục kèm theo chứng từ (danh mục dùng chung toàn công ty). Bỏ phần dictionary.");
     if (!Array.isArray(body.voucher) || !body.voucher.length) return undefined;
     if (bodyRequirements(path, body).some(([, s]) => s === "hoa_don_phat_hanh")) throw deny(g, "Tài khoản bị giới hạn theo kho, chi nhánh nên không được ghi trạng thái phát hành, gửi, hủy hóa đơn trong chứng từ.");
-    // Nguoi co dung mot chi nhanh ma bo trong: dien chi nhanh do, khong de he thong dien chi nhanh mac dinh cua may chu.
-    if (!final && g.chi_nhanh?.length === 1) body = { ...body, voucher: body.voucher.map((v) => (empty(v.branch_id) ? { ...v, branch_id: g.chi_nhanh[0].id } : v)) };
-    // Phieu con (phieu xuat, hoa don kem theo) khong ghi chi nhanh thi theo chung tu chinh, khong de MISA tu chon.
-    if (g.chi_nhanh) body = { ...body, voucher: body.voucher.map((v) => (empty(v.branch_id) ? v : { ...v, ...Object.fromEntries(SUB_DOCS.filter((k) => own(v, k) && v[k]).map((k) => [k, Array.isArray(v[k]) ? v[k].map((x) => subBranch(x, v)) : subBranch(v[k], v)])) })) };
-    const kho = new Set();
-    body.voucher.forEach((v, i) => checkVoucher(g, v, `voucher[${i}]`, final, kho));
-    return { body, kho: [...kho], refs: true, show: statusOnly };
+    body = { ...body, voucher: body.voucher.map((v) => fillBranch(g, dropZero(v), final)) };
+    const tra = { kho: new Set(), phong: [], ngan_hang: [] }; // nhung thu phai tra danh muc MISA moi kiem duoc
+    body.voucher.forEach((v, i) => checkVoucher(g, v, `voucher[${i}]`, final, tra));
+    return { body, refs: true, show: statusOnly, check: ({ rows }) => checkLists(g, tra, rows) };
   }
   return undefined;
 }
 const SUB_DOCS = ["in_outward", "in_inward", "sa_invoice", "pu_invoice"];
-const subBranch = (x, v) => (isObj(x) && empty(x.branch_id) ? { ...x, branch_id: v.branch_id } : x);
+// Id kho, chi nhanh, tai khoan ngan hang chi gom so 0, dau gach = khong ghi: bo han, khong gui nguyen van cho MISA tu hieu.
+const dropZero = (v) => (Array.isArray(v) ? v.map(dropZero) : isObj(v) ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(typeof x === "string" && /^[0-]{36}$/.test(x) && (KHO.test(k) || CHI_NHANH.test(k) || /bank_account_id$/.test(k)))).map(([k, x]) => [k, dropZero(x)])) : v);
+// Chi nhanh cua chung tu: chi ghi ma thi suy ra id trong pham vi; bo trong ma nguoi do co dung mot chi nhanh thi dien chi nhanh do.
+// Khong de he thong dien chi nhanh mac dinh cua may chu khi nguoi goi da neu chi nhanh khac.
+function fillBranch(g, v, final) {
+  if (!g.chi_nhanh) return v;
+  if (!final && empty(v.branch_id)) {
+    const p = empty(v.branch_code) ? g.chi_nhanh.length === 1 && g.chi_nhanh[0] : g.chi_nhanh.find((x) => x.ma === v.branch_code);
+    if (p) v = { ...v, branch_id: p.id };
+    else if (!empty(v.branch_code) || !empty(v.branch_name)) throw deny(g, "Chứng từ ghi chi nhánh bằng mã hoặc tên không thuộc phạm vi được phép. Điền branch_id.");
+  }
+  if (empty(v.branch_id)) return v;
+  // Phieu con (phieu xuat, hoa don kem theo) khong ghi chi nhanh thi theo chung tu chinh, khong de MISA tu chon.
+  const sub = (x) => (isObj(x) && empty(x.branch_id) ? { ...x, branch_id: v.branch_id } : x);
+  return { ...v, ...Object.fromEntries(SUB_DOCS.filter((k) => own(v, k) && v[k]).map((k) => [k, Array.isArray(v[k]) ? v[k].map(sub) : sub(v[k])])) };
+}
 
 // Chung tu nguoi nay da gui trong khoang ngay dang hoi (gio Viet Nam), moi nhat truoc, toi da 50, de doi chieu khi MISA khong tra ket qua.
 function sentIn(all, body) {
@@ -122,21 +135,34 @@ function results(d, mine) {
 // Truong co chu "stock", "branch" nhung khong chi kho, chi nhanh nao (theo tai lieu MISA). Ten la khac deu bi chan.
 const NOT_PLACE = new Set(["stock_account", "stock_name_en", "stock_in_address", "stock_out_address", "include_serial_not_in_stock", "is_value_decrement_from_stock", "is_branch_issued"]);
 // Tro toi chung tu khac (phieu xuat, chung tu chuyen kho...): khong co API doc lai nen khong biet chung tu do thuoc kho nao.
-const OTHER_DOC = /(ref_?(detail_?)?id|refno(_?(finance|management))?|^in_inward_no)$|^(order|debt_agreement|production|assembly_disassembly_detail|allocation|inv|crm)_id$/;
+// Hop dong, don hang, khe uoc, hoa don goc cung vay. Ten truong la co dang tham chieu cung bi chan; ngoai le liet ke o OWN_DOC.
+const OTHER_DOC = /ref_?(detail_?)?(id|no)|(^|_)refs?(_|$)|contract|agreement|quote|voucher|transfer|production|assembly|allocation_?(id|ref)|request|transaction|crm|(^|_)order_?(id|no|code|number|ref)|^adjust_|^in_inward_no$|^inv(oice)?_?(id|refid)$/;
 // So va ma cua chinh chung tu nay, hoac cua phieu MISA sinh kem no (phieu thu, phieu xuat).
-const OWN_DOC = new Set(["org_refid", "refid", "ref_detail_id", "org_refno", "refno", "refno_finance", "refno_management", "ca_refno_finance", "ca_refno_management", "caba_refno", "caba_refno_finance", "caba_refno_management", "in_outward_refno"]);
-function checkRow(g, row, label, used) {
+const OWN_DOC = new Set(["org_refid", "refid", "ref_detail_id", "org_refno", "refno", "refno_finance", "refno_management", "ca_refno_finance", "ca_refno_management", "caba_refno", "caba_refno_finance", "caba_refno_management", "in_outward_refno",
+  "voucher_type", "gl_voucher_type", "discount_rate_voucher", "is_created_pu_contract", "is_created_savoucher", "is_pu_lot_voucher", "ref_time", "contract_date", "contract_owner", "transport_contract_code", "contract_sign_date", "contract_subject", "pu_contract_subject"]);
+// Dau phieu xuat, chuyen kho: so hop dong kinh te, lenh dieu dong la chu ghi tren phieu, khong phai lien ket.
+const HEADER_TEXT = { 8: ["contract_code", "order_no"], 9: ["contract_code"] };
+function checkRow(g, row, label, tra, text = []) {
   for (const [f, v] of Object.entries(row)) {
     const name = f.slice(0, 40);
     // Khoa la (chu hoa, ky tu an, chu co dau...) co the duoc MISA hieu thanh truong khac voi truong da kiem.
     if (!/^[a-z0-9_]+$/.test(f)) throw deny(g, `${label} có trường "${name}" không hợp lệ: tên trường chỉ gồm chữ thường không dấu, chữ số và dấu gạch dưới.`);
     if (empty(v)) continue;
-    if (OTHER_DOC.test(f) && !OWN_DOC.has(f)) throw deny(g, `${label}.${name} trỏ tới chứng từ khác, hệ thống không kiểm được chứng từ đó thuộc kho nào. Bỏ trống trường này hoặc nhờ người không bị giới hạn lập.`);
+    if (OTHER_DOC.test(f) && !OWN_DOC.has(f) && !text.includes(f)) throw deny(g, `${label}.${name} trỏ tới chứng từ khác, hệ thống không kiểm được chứng từ, hợp đồng, đơn hàng đó thuộc kho, chi nhánh nào. Bỏ trống trường này hoặc nhờ người không bị giới hạn lập.`);
     if (PLACE_LIKE.test(f) && !/bank/.test(f) && !KHO.test(f) && !CHI_NHANH.test(f) && !NOT_PLACE.has(f)) throw deny(g, `${label} có trường "${name}" liên quan tới kho, chi nhánh nhưng không đúng tên trong tài liệu MISA.`);
   }
   const bad = (what, name) => deny(g, `${label}: ${name}_id, ${name}_code phải cùng chỉ một ${what} thuộc phạm vi được phép; chỉ ghi ${name}_name thì không đủ.`);
-  for (const [name, grp] of groups(row, KHO)) { const p = resolve(grp, g.kho); if (!p) throw bad("kho", name); used.add(p); }
-  if (g.chi_nhanh) for (const [name, grp] of groups(row, CHI_NHANH)) if (!resolve(grp, g.chi_nhanh)) throw bad("chi nhánh", name);
+  for (const [name, grp] of groups(row, KHO)) { const p = resolve(grp, g.kho); if (!p) throw bad("kho", name); tra.kho.add(p); }
+  if (g.chi_nhanh) for (const [name, grp] of groups(row, CHI_NHANH)) if (!resolve(grp, g.chi_nhanh)) {
+    if (!/organization_unit$/.test(name) || !usable(grp)) throw bad("chi nhánh", name);
+    tra.phong.push({ grp, label: `${label}.${name}` }); // co the la phong ban cua chi nhanh duoc giao
+  }
+  const bank = new Map();
+  for (const [k, v] of Object.entries(row)) {
+    const m = empty(v) || /^account_object_bank/.test(k) ? null : /^(.*?)bank(.*)$/.exec(k); // account_object_bank_*: tai khoan cua doi tac, khong phai cua cong ty
+    if (m) bank.set(m[1], [...(bank.get(m[1]) || []), [/_id$/.test(m[2]) ? "id" : /(number|_no|account)$/.test(m[2]) ? "so" : "ten", v]]);
+  }
+  for (const grp of bank.values()) { if (!g.chi_nhanh || !usable(grp)) throw noBank(g, label); tra.ngan_hang.push({ grp, label }); }
 }
 function mustHave(g, row, label, names) {
   const have = groups(row, KHO);
@@ -148,18 +174,55 @@ const isNote = (r) => r.is_description === true && Object.entries(r).every(([k, 
 // Dong co hang hoa: chung tu mua, ban phai ghi ro kho o tung dong nhu vay.
 const hasGoods = (r) => Object.entries(r).some(([k, v]) => !empty(v) && v !== 0 && /^inventory_item_|quantity|^unit_(id|name)$/.test(k));
 const CT_KHO = ["7", "8", "9", "19"];
-function checkVoucher(g, v, label, final, used) {
+function checkVoucher(g, v, label, final, tra) {
   const type = String(v.voucher_type), kho = CT_KHO.includes(type);
   if (!kho && !g.chi_nhanh) throw deny(g, `${label}: tài khoản chỉ bị giới hạn theo kho nên chỉ lập được chứng từ nhập, xuất, chuyển, kiểm kê kho. Quản trị giao thêm chi nhánh (--chi-nhanh) thì lập được các chứng từ khác của chi nhánh đó.`);
   if (type === "10") throw deny(g, `${label}: chứng từ giảm giá hàng bán của MISA không có trường kho trên dòng hàng hóa nên không kiểm được phạm vi. Nhờ người không bị giới hạn lập.`);
   // Kiem ke khong ghi kho o dau phieu = kiem ke tat ca kho. Phieu mau cua MISA chi ghi stock_name "Tat ca".
   if (type === "19" && !usable(groups(v, KHO).get("stock"))) throw deny(g, `${label} là phiếu kiểm kê chưa ghi rõ kho ở đầu phiếu, MISA hiểu là kiểm kê tất cả kho. Hãy thêm stock_code ở đầu phiếu (cùng cấp với voucher_type), ngoài kho ở từng dòng.`);
-  checkRow(g, v, label, used);
-  for (const [k, block] of Object.entries(v)) if (block && typeof block === "object") [block].flat().forEach((r, i) => checkRow(g, r, `${label}.${k}[${i}]`, used));
+  checkRow(g, v, label, tra, HEADER_TEXT[type]);
+  for (const [k, block] of Object.entries(v)) if (block && typeof block === "object") [block].flat().forEach((r, i) => checkRow(g, r, `${label}.${k}[${i}]`, tra));
   if (!Array.isArray(v.detail) || v.detail.every(isNote)) throw deny(g, `${label} chưa có dòng chi tiết nào nên không kiểm được phạm vi.`);
   // Mua dich vu (17) khong qua kho va tai lieu MISA khong co truong kho.
   v.detail.forEach((r, i) => { if (!isNote(r) && (kho || (type !== "17" && hasGoods(r)))) mustHave(g, r, `${label}.detail[${i}]`, type === "9" ? ["from_stock", "to_stock"] : ["stock"]); });
   if (g.chi_nhanh && final && !groups(v, CHI_NHANH).has("branch")) throw deny(g, `${label} chưa ghi branch_id.`);
+}
+
+// ---- Doi chieu voi danh muc hien tai cua MISA, luc xem truoc va ngay truoc khi gui ----
+const noBank = (g, label) => deny(g, `${label} ghi tài khoản ngân hàng không xác nhận được là của chi nhánh được giao. Bỏ trống mọi trường bank_*, kế toán chọn tài khoản khi lập chứng từ trên AMIS. Lệnh KHÔNG được gửi.`);
+const eq = (a, b) => lower(a ?? "") === lower(b ?? "");
+async function checkLists(g, { kho, phong, ngan_hang }, rows) {
+  const read = async (t, what) => { try { return await rows(t); } catch { throw deny(g, `Không đọc được danh mục ${what} trên MISA nên chưa đối chiếu được chứng từ. Lệnh KHÔNG được gửi. Thử lại sau; nếu vẫn lỗi thì báo quản trị của công ty.`); } };
+  // Gioi han luu id va ma kho luc quan tri dat. Ma co the da duoc MISA gan cho kho khac.
+  if (kho.size) {
+    const l = await read(3, "kho");
+    for (const p of kho) {
+      const same = l.filter((x) => eq(x.stock_id, p.id) || eq(x.stock_code, p.ma));
+      if (same.length !== 1 || !eq(same[0].stock_id, p.id) || String(same[0].stock_code) !== p.ma) throw deny(g, `Kho ${p.ma} trên MISA đã đổi mã, bị xóa hoặc mã này đang dùng cho kho khác so với lúc đặt giới hạn. Lệnh KHÔNG được gửi. Nhờ quản trị của công ty kiểm tra và chạy lại lệnh gioi-han cho tài khoản này.`);
+    }
+  }
+  // Phong ban: moi dong khop id hoac ma phai khop du ca hai va thuoc chi nhanh duoc giao.
+  const unitOk = async (grp) => {
+    const l = await read(6, "cơ cấu tổ chức"), is = (x, [k, v]) => (k === "id" ? eq(x.organization_unit_id, v) : String(x.organization_unit_code) === String(v)), by = grp.filter(([k]) => k !== "ten");
+    const hit = l.filter((x) => by.some((q) => is(x, q)));
+    return hit.length > 0 && hit.every((x) => by.every((q) => is(x, q)) && g.chi_nhanh.some((c) => eq(c.id, x.branch_id)));
+  };
+  for (const { grp, label } of phong) if (!(await unitOk(grp))) throw deny(g, `${label}_id, ${label.split(".").pop()}_code không phải chi nhánh được giao, cũng không phải phòng ban thuộc chi nhánh đó. Lệnh KHÔNG được gửi.`);
+  if (!ngan_hang.length) return;
+  let banks;
+  try { banks = await rows(8); } catch { throw noBank(g, ngan_hang[0].label); }
+  const mine = async (x) => { // chua do duoc MISA ghi chi nhanh cua tai khoan o branch_* hay organization_unit_*
+    const all = [...groups(x, CHI_NHANH)];
+    if (!all.length || all.some(([, grp]) => !usable(grp))) return false;
+    for (const [name, grp] of all) if (!resolveRow(grp, g.chi_nhanh) && !(/organization_unit$/.test(name) && (await unitOk(grp)))) return false;
+    return true;
+  };
+  for (const { grp, label } of ngan_hang) {
+    const is = (x, [k, v]) => (k === "id" ? eq(x.bank_account_id, v) : String(x.bank_account_number ?? "") === String(v)), by = grp.filter(([k]) => k !== "ten");
+    const hit = banks.filter((x) => by.some((q) => is(x, q)));
+    if (!hit.length || !hit.every((x) => by.every((q) => is(x, q)))) throw noBank(g, label);
+    for (const x of hit) if (!(await mine(x))) throw noBank(g, label);
+  }
 }
 
 // ---- Loc du lieu tra ve ----

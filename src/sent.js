@@ -7,13 +7,17 @@ import { writePrivate } from "./users.js";
 const MAX = 2000, KEEP_MS = 180 * 86400e3;
 export class SentLog {
   constructor(dir) { this.file = path.join(dir, "chung-tu-da-gui.json"); this.db = null; }
-  // Tep hong: cat sang ben va bat dau lai (nguoi bi gioi han tam khong thay ket qua cu, khong thay cua nguoi khac).
+  // Tep hong: giu ban .hong ben canh. Doc duoc JSON thi chi bo dong hong, khong doc duoc thi bat dau lai
+  // (nguoi bi gioi han tam khong thay ket qua cu, khong bao gio thay cua nguoi khac).
   load() {
     if (this.db) return this.db;
     let v = {};
     try { v = JSON.parse(fs.readFileSync(this.file, "utf8")); } catch (e) { if (e.code !== "ENOENT") { if (!(e instanceof SyntaxError)) throw e; fs.renameSync(this.file, `${this.file}.${Date.now()}.hong`); } }
-    const ok = (l) => Array.isArray(l) && l.every((x) => Array.isArray(x) && typeof x[0] === "string" && Number.isFinite(x[1]));
-    return (this.db = new Map(Object.entries(v && typeof v === "object" ? v : {}).filter(([, l]) => ok(l))));
+    const ok = (x) => Array.isArray(x) && typeof x[0] === "string" && x[0] !== "" && Number.isFinite(x[1]);
+    let hong = !v || typeof v !== "object" || Array.isArray(v);
+    const db = new Map(hong ? [] : Object.entries(v).map(([k, l]) => { const good = Array.isArray(l) ? l.filter(ok) : []; if (!Array.isArray(l) || good.length < l.length) hong = true; return [k, good]; }));
+    if (hong) fs.copyFileSync(this.file, `${this.file}.${Date.now()}.hong`);
+    return (this.db = db);
   }
   live(l = []) { const old = Date.now() - KEEP_MS; return l.filter(([, t]) => t > old).slice(-MAX); }
   // Khoa gom ca thoi diem tao tai khoan: ma nhan vien dung lai cho nguoi moi thi khong thua huong cua nguoi cu.

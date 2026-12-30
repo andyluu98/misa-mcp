@@ -101,7 +101,8 @@ test("hai quan tri cung sua: lan luu sau khong de len thay doi vua co", () => {
 
 test("--phu-trach: lay dung cach viet tren CRM, canh bao trung ten va ten la; them ten, bo phan phu trach la mo rong; giu nguyen phan kho", async () => {
   const u = S.add("kinh-doanh");
-  const r = await cmd("gioi-han", u.id, "--phu-trach", " nguyễn  văn AN , Tên Lạ");
+  const ten = ["--phu-trach", " nguyễn  văn AN , Tên Lạ"], la = await cmd("gioi-han", u.id, ...ten); assert.equal(la.code, 2); assert.match(la.text, /chưa đối chiếu được với CRM/); assert.equal(gh(u.id), undefined);
+  const r = await cmd("gioi-han", u.id, ...ten, "--xac-nhan");
   assert.equal(r.code, 0, r.error); assert.deepEqual(gh(u.id), { phu_trach: [AN, "Tên Lạ"] }); assert.match(r.text, /chưa thấy tên này[^\n]*: Tên Lạ\./); assert.match(r.text, /trùng tên thì thấy dữ liệu của nhau/);
   assert.match((await cmd("ds")).text, new RegExp(`CRM do ${AN}, Tên Lạ phụ trách`)); assert.match((await cmd("xem", u.id)).text, /chỉ dùng được: .*crm_khach_hang/);
   assert.equal((await cmd("gioi-han", u.id, "--phu-trach", AN)).code, 0); // bot ten

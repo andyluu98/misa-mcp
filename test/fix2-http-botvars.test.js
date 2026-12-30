@@ -1,4 +1,5 @@
 // Vong 2: botPathVars tach SubscribersId / OrganizationId / tax, cache doc lap; chi hoi don vi khi duong dan can.
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";

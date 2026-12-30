@@ -1,4 +1,5 @@
 // Offline: doc .env (rong, chu thich cuoi dong, dau # trong ngoac) va che du lieu bi mat (mask).
+import "./no-network.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

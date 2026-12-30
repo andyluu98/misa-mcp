@@ -12,7 +12,10 @@ const BALANCE = [ton(A, CN1, "VT1", 5), ton(B, CN1, "VT1", 6), ton(C, CN2, `${SE
 // Dong cong no dung dang MISA that (do 30/12/2026): khong co branch_id, chi nhanh nam o organization_unit_*; data_type 1 (phai tra) dang rong.
 const no = (cn, ma, tien) => ({ account_object_id: g(80), account_object_code: ma, account_object_name: "Khách", organization_unit_id: cn.id, organization_unit_code: cn.ma, organization_unit_name: cn.ten, debt_amount: tien, invoice_debt_amount: 0 });
 const DEBT = [no(CN1, "KH1", 1100000), no(CN2, `${SECRET}-KH`, 2)];
-const ORG = [{ organization_unit_id: g(90), organization_unit_code: "PKD", organization_unit_name: "Phòng kinh doanh", branch_id: CN1.id }, ...[CN1, CN2].map((c) => ({ organization_unit_id: c.id, organization_unit_code: c.ma, organization_unit_name: c.ten, branch_id: c.id }))];
+export const ORG = [{ organization_unit_id: g(91), organization_unit_code: "PKD2", organization_unit_name: `${SECRET}-phong`, branch_id: CN2.id }, { organization_unit_id: g(90), organization_unit_code: "PKD", organization_unit_name: "Phòng kinh doanh", branch_id: CN1.id }, ...[CN1, CN2].map((c) => ({ organization_unit_id: c.id, organization_unit_code: c.ma, organization_unit_name: c.ten, branch_id: c.id }))];
+// Tai khoan ngan hang (data_type 8): MISA that chua co dong nao de do, nen thu ca hai cach ghi chi nhanh va dong khong ghi chi nhanh.
+const bank = (n, so, x) => ({ bank_account_id: g(n), bank_account_number: so, bank_name: "NH", ...x });
+export const BANKS = [bank(501, "TK1", { branch_id: CN1.id }), bank(502, "TK2", { branch_id: CN2.id }), bank(503, "TK3", { organization_unit_id: CN1.id }), bank(504, "TK4", { organization_unit_id: CN2.id }), bank(505, "TK5", {}), bank(506, "TK6", { branch_name: CN1.ten }), bank(507, "TK7", { organization_unit_id: g(90) })];
 const ITEMS = [{ inventory_item_code: "VT1", inventory_item_name: "Thép", unit_id: g(80), unit_name: "Kg", closing_quantity: `${SECRET}-tong`, default_stock_id: C.id, units: JSON.stringify([{ unit_name: "Kg", stock_code: `${SECRET}-long` }]) }];
 const low = (s) => String(s ?? "").toLowerCase();
 export const misa = { mode: "dung", wrap: (rows) => ({ Success: true, Data: JSON.stringify(rows) }) };
@@ -26,6 +29,6 @@ export function reply(url, text) {
   if (/balance/.test(url) && b.stock_id && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(b.stock_id)) return { Success: false, ErrorMessage: "param is null" };
   if (/get_list_inventory_balance(_delete)?$/.test(url)) return page(pick(BALANCE));
   if (/get_list_acc_obj_debt$/.test(url)) return page(String(b.data_type) === "0" ? pick(DEBT) : []);
-  if (/get_dictionary(_delete)?$/.test(url)) return page({ 2: ITEMS, 3: pick(STOCKS), 6: ORG }[b.data_type] || [{ name: "x", data_type: b.data_type }]);
+  if (/get_dictionary(_delete)?$/.test(url)) return page({ 2: ITEMS, 3: pick(STOCKS), 6: ORG, 8: BANKS }[b.data_type] || [{ name: "x", data_type: b.data_type }]);
   if (/get_call_back|get_company/.test(url) || /amiscrm|meinvoice/i.test(url)) return { Success: true, Data: [{ x: SECRET }] };
 }
