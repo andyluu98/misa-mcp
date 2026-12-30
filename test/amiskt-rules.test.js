@@ -192,9 +192,33 @@ test("danh muc: don vi quy doi sai, nhan vien thieu phong ban, tai khoan la thi 
   assert.match((await go({ dictionary_type: 1, account_object_code: "X" })).notes.join(), /is_customer, is_vendor, is_employee/);
   assert.match((await go({ ...hang, unit_name: undefined })).notes.join(), /chưa có đơn vị tính chính/);
 });
-test("sau khi gui: chi dung phan he, loai chua do thi noi ro", () => {
+test("sau khi gui: ca 19 loai chi dung man hinh da do that", () => {
   const say = (t) => voucherReceipt(SAVE, { voucher: [{ voucher_type: t }] }).viec_ke_toan_can_lam[0];
-  for (const [l, re] of [[[8, 9, 19], /phân hệ Kho /], [[10, 11, 12, 20], /phân hệ Bán hàng/], [[14, 16, 17, 18, 21], /phân hệ Mua hàng/], [[4, 5], /phân hệ Tiền mặt/], [[1, 3], /phân hệ Tiền gửi/], [[6], /phân hệ Tổng hợp/]]) for (const t of l) { assert.match(say(t), re, String(t)); assert.match(say(t), /chưa kiểm chứng trên MISA thật/); }
+  for (const [l, re] of [[[7, 8, 9, 19], /: Kho > /], [[10, 11, 12, 13, 20], /: Bán hàng > /], [[14, 16, 17, 18, 21], /: Mua hàng > /], [[4, 5], /: Tiền mặt > /], [[1, 3], /: Tiền gửi > /], [[6], /: Tổng hợp > /]]) for (const t of l) { assert.match(say(t), re, String(t)); assert.ok(!/chưa kiểm chứng/.test(say(t)), String(t)); }
+  const steps = (t) => voucherReceipt(SAVE, { voucher: [{ voucher_type: t }] }).viec_ke_toan_can_lam.join();
+  for (const t of [11, 19, 20, 21]) assert.ok(!/Ghi sổ/.test(steps(t)), String(t)); // don hang, hoa don, kiem ke khong co buoc ghi so
+  for (const t of [7, 13, 18]) assert.match(steps(t), /nhập trước chứng từ xuất/);
+});
+test("do that 31/12/2026: giam gia hang mua phai co khoi pu_invoice; id doi tuong lay tu danh muc", async () => {
+  const id = "77777777-7777-4777-8777-777777777777", rd = () => dict({ ...DATA, 1: DATA[1].map((x) => (x.account_object_code === "NCC1" ? { ...x, account_object_id: id } : x)) });
+  const { v } = await run(make("14"), rd());
+  assert.equal(v.pu_invoice.reftype, 3402); assert.equal(v.pu_invoice.account_object_code, "NCC1"); assert.equal(v.pu_invoice.inv_date, v.refdate); assert.equal(v.pu_invoice.branch_id, BR);
+  assert.equal(v.account_object_id, id); assert.equal(v.pu_invoice.account_object_id, id);
+  assert.equal((await run(make("14", { pu_invoice: { inv_no: "9" } }), rd())).v.pu_invoice.inv_no, "9"); // giu noi dung nguoi dung ghi
+});
+test("do that 31/12/2026: mua hang co thue ma khong kem hoa don thi AMIS bo thue, phai chan", async () => {
+  for (const t of ["17", "18"]) for (const n of [0, 2]) await no(make(t, { include_invoice: n }), /AMIS sẽ bỏ toàn bộ tiền thuế/);
+  const r = await run(make("18", { include_invoice: undefined, pu_invoice: undefined }));
+  assert.equal(r.v.include_invoice, 1); assert.equal(r.v.pu_invoice.include_invoice, 1); assert.equal(r.v.pu_invoice.reftype, 3400); assert.match(r.notes, /chưa ghi số hóa đơn/);
+  const free = await run(make("18", { include_invoice: 2, pu_invoice: undefined }, { vat_rate: undefined, vat_amount: undefined, vat_amount_oc: undefined, vat_account: undefined }));
+  assert.equal(free.v.include_invoice, 2); assert.equal(free.v.pu_invoice, undefined); // khong thue thi khong dung toi
+});
+test("do that 31/12/2026: chung tu khac ghi Co 331, 131 phai co doi tuong ben Co", async () => {
+  const { d } = await run(make("6"));
+  assert.equal(d[0].credit_account_object_code, "NCC1");
+  assert.equal((await run(make("6", {}, { credit_account_object_code: "KH1" }))).d[0].credit_account_object_code, "KH1");
+  assert.equal((await run(make("6", {}, { debit_account: "331", credit_account: "1111" }))).d[0].credit_account_object_code, undefined);
+  assert.equal((await run(make("6", {}, { debit_account: "331", credit_account: "131" }))).d[0].credit_account_object_code, undefined); // hai ben deu la cong no: khong doan
 });
 test("xoa de nghi: kiem tham so, noi ro ket qua", () => {
   const del = (...voucher) => ({ org_company_code: "x", voucher }), ok = { voucher_type: 7, org_refid: REF };

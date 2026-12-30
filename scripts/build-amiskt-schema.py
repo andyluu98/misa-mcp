@@ -116,6 +116,13 @@ for ep in endpoints(D):
         enrich(v["detail"], dk)
         for sk in v["sub"]:
             enrich(v["sub"][sk], set())
+        # Giam gia hang mua: MISA viet lan cac truong cua khoi pu_invoice vao bang dong hang (xem mau body).
+        if v["voucher_type"] == 14 and "pu_invoice" not in v["sub"]:
+            names = [f["name"] for f in v["detail"]]
+            inv = v["detail"][names.index("branch_id"):]
+            for f in inv:
+                f["required"] = f["name"] in ("branch_id", "reftype", "refdate", "inv_date")
+            v["detail"], v["sub"]["pu_invoice"] = v["detail"][:names.index("branch_id")], inv
         schema["vouchers"][key or v["title"]] = v
     elif path.endswith("/save_dictionary") and secs:
         for s in secs:

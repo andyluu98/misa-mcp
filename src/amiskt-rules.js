@@ -216,6 +216,9 @@ function checkOne(v, label, out) {
   // Doi tuong cong no: dong chua ghi thi theo dau phieu
   for (const { d, at } of real) {
     if (T.detail.has("account_object_code") && blank(d.account_object_id) && blank(d.account_object_code)) for (const k of ["account_object_id", "account_object_code", "account_object_name"]) if (T.detail.has(k)) put(d, k, v[k], "đối tượng của dòng");
+    // Chung tu khac co o doi tuong rieng cho ben Co. Do that 31/12/2026: No 6422, Co 331 ma chi ghi account_object_code thi AMIS lap duoc
+    // chung tu nhung khong ghi so ("Tai khoan 331 chi tiet theo Nha cung cap"). Ca hai ben deu la cong no thi khong doan, chi canh bao o duoi.
+    if (type === "6" && /^(131|331)/.test(accOf(d, "credit")) && !/^(131|331)/.test(accOf(d, "debit")) && blank(d.credit_account_object_id) && blank(d.credit_account_object_code)) for (const k of ["id", "code", "name"]) put(d, `credit_account_object_${k}`, d[`account_object_${k}`], "đối tượng bên Có");
     if ([accOf(d, "debit"), accOf(d, "credit")].some((a) => /^(131|331)/.test(a)) && [v, d].every((o) => blank(o.account_object_id) && blank(o.account_object_code)) && blank(d.credit_account_object_code)) warns.push(`${at}: có tài khoản công nợ nhưng chưa ghi khách hàng, nhà cung cấp (account_object_code). Công nợ sẽ không thuộc về ai.`);
     if (type === "6" && /^(131|331)/.test(accOf(d, "debit")) && /^(131|331)/.test(accOf(d, "credit")) && blank(d.credit_account_object_code) && blank(d.credit_account_object_id)) warns.push(`${at}: cả hai bên đều là công nợ, bên Có chưa ghi credit_account_object_code nên có thể lấy theo đối tượng bên Nợ.`);
   }
@@ -238,7 +241,18 @@ function checkOne(v, label, out) {
     if (moves && !Array.isArray(v.in_inward)) child("in_inward", { reftype: 2013, in_reforder: v.posted_date, is_return_with_inward: true });
     if (!Array.isArray(v.pu_invoice)) child("pu_invoice", { reftype: 3403, inv_date: v.inv_date });
     if (moves && real.some(({ d }) => !val(d.cost_amount_finance)) && blank(v.in_inward?.unit_price_method)) warns.push(at0("hàng trả lại nhập kho chưa ghi cách lấy đơn giá nhập (in_inward.unit_price_method: 0 lấy theo giá xuất bán, 1 nhập tay) và tiền vốn (cost_amount_finance); giá trị nhập lại có thể bằng 0."));
+  } else if (type === "14") {
+    // Bang mo ta cua MISA viet lan khoi hoa don vao dong hang, chi mau body co pu_invoice. Do that 31/12/2026: thieu khoi nay AMIS van nhan
+    // lenh nhung khong lap duoc chung tu, bao "Doi tuong khong ton tai trong danh muc".
+    if (!Array.isArray(v.pu_invoice)) child("pu_invoice", { reftype: 3402, inv_date: blank(v.inv_date) ? v.refdate : v.inv_date, exchange_rate: 1 });
   } else if (type === "16" || type === "18") moves = !!ref && !/không qua kho/i.test(ref);
+  // Do that 31/12/2026: mua hang gui include_invoice = 2 kem tien thue thi AMIS bo het tien thue, cong no thieu phan thue, khong bao gi.
+  if (["17", "18"].includes(type) && real.some(({ d }) => val(d.vat_amount) || val(d.vat_amount_oc))) {
+    put(v, "include_invoice", isObj(v.pu_invoice) && !blank(v.pu_invoice.include_invoice) ? v.pu_invoice.include_invoice : 1, "nhận kèm hóa đơn");
+    if (num(v.include_invoice) !== 1) errors.push(at0(`include_invoice = ${show(v.include_invoice)} (không kèm hóa đơn) nhưng dòng hàng có tiền thuế: AMIS sẽ bỏ toàn bộ tiền thuế, công nợ thiếu phần thuế. Có hóa đơn thì ghi include_invoice = 1 kèm số hóa đơn; không có thì bỏ thuế và ghi giá đã gồm thuế.`));
+    else if (type === "18" && !Array.isArray(v.pu_invoice)) child("pu_invoice", { reftype: 3400, include_invoice: 1, inv_date: blank(v.inv_date) ? v.refdate : v.inv_date, inv_no: v.inv_no, inv_series: v.inv_series, inv_template_no: v.inv_template_no, exchange_rate: v.exchange_rate ?? 1 });
+    if ([v, v.pu_invoice, ...real.map((x) => x.d)].every((o) => blank(o?.inv_no))) warns.push(at0("có thuế nhưng chưa ghi số hóa đơn (inv_no); bảng kê thuế đầu vào thiếu số hóa đơn, kế toán bổ sung khi lập chứng từ."));
+  }
   if (type === "18") {
     // Gia tri nhap kho = tien hang tru chiet khau; co thue nhap khau, phi thi cong thuc khac: khong tinh.
     const extra = [v, ...real.map((x) => x.d)].some((o) => Object.entries(o).some(([k, x]) => /import|freight|fob|special_consume|environmental|allocation/.test(k) && !/rate|account/.test(k) && val(x)));
@@ -284,13 +298,13 @@ function checkOne(v, label, out) {
 
   // De nghi doi chieu voi danh muc
   const accounts = (o, at) => { for (const [k, x] of Object.entries(o)) if (ACC_FIELD(k) && !blank(x) && typeof x !== "object") out.accounts.push({ code: String(x).trim(), at: `${at}: ${k}` }); };
-  const people = (o, at) => {
-    if (!blank(o.account_object_id) || !blank(o.account_object_code)) out.people.push({ o, id: o.account_object_id, code: o.account_object_code, at, field: "account_object", role: o === v ? trade?.role : null, branch: null });
-    if (!blank(o.credit_account_object_id) || !blank(o.credit_account_object_code)) out.people.push({ o, id: o.credit_account_object_id, code: o.credit_account_object_code, at, field: "credit_account_object" });
+  const people = (o, at, has) => {
+    if (!blank(o.account_object_id) || !blank(o.account_object_code)) out.people.push({ o, id: o.account_object_id, code: o.account_object_code, at, field: "account_object", has, role: o === v ? trade?.role : null, branch: null });
+    if (!blank(o.credit_account_object_id) || !blank(o.credit_account_object_code)) out.people.push({ o, id: o.credit_account_object_id, code: o.credit_account_object_code, at, field: "credit_account_object", has });
   };
   const stocks = (o, at) => { for (const p of ["stock", "from_stock", "to_stock"]) if (!blank(o[`${p}_id`]) || !blank(o[`${p}_code`])) out.stocks.push({ o, p, id: o[`${p}_id`], code: o[`${p}_code`], at, branch: v.branch_id }); };
   const banks = (o, at) => { if (!blank(o.bank_account_id) || !blank(o.bank_account_number)) out.banks.push({ id: o.bank_account_id, code: o.bank_account_number, at }); };
-  for (const [o, at] of [[v, label], ...lines.map((x) => [x.d, x.at]), ...[...T.sub.keys()].flatMap((k) => [v[k]].flat().filter(isObj).map((s) => [s, `${label} › ${k}`]))]) { accounts(o, at); people(o, at); stocks(o, at); banks(o, at); }
+  for (const [o, at, has] of [[v, label, T.header], ...lines.map((x) => [x.d, x.at, T.detail]), ...[...T.sub.keys()].flatMap((k) => [v[k]].flat().filter(isObj).map((s) => [s, `${label} › ${k}`, T.sub.get(k)]))]) { accounts(o, at); people(o, at, has); stocks(o, at); banks(o, at); }
   if (["1", "3"].includes(type) && [v, ...real.map((x) => x.d)].every((o) => blank(o.bank_account_id) && blank(o.bank_account_number))) warns.push(at0("chưa ghi tài khoản ngân hàng của công ty (bank_account_number), sổ chi tiết tiền gửi theo ngân hàng sẽ thiếu; kế toán chọn khi lập chứng từ."));
   for (const x of real) if (!blank(x.d.inventory_item_code) || !blank(x.d.inventory_item_id)) out.items.push({ ...x, type, T, v });
 }
@@ -320,6 +334,9 @@ async function checkLists(out, readDict, extra, { can = () => true, scoped = fal
       const ten = show(w.code || w.id);
       if (r.clash) return err(`dt ${ten}`, `${w.at}: ${w.field}_id và ${w.field}_code ${show(w.code)} chỉ hai đối tượng khác nhau${seePeople ? ` (id là của ${show(r.clash.account_object_code)})` : ""}. Chỉ ghi một trong hai.`);
       if (!r.row) return err(`dt ${ten}`, `${w.at}: ${w.field} ${ten} ${r.many ? `trùng ở ${r.many} đối tượng, hãy ghi id` : "không có trong danh mục đối tượng. Kiểm tra lại mã, hoặc tạo đối tượng trước"}.`);
+      // Do that 31/12/2026: giam gia hang mua (14) chi co ma o dong thi AMIS nhan lenh nhung khong lap duoc chung tu ("Doi tuong khong ton tai trong danh muc").
+      const key = `${w.field}_id`;
+      if (blank(w.o[key]) && w.has?.has(key) && !blank(r.row.account_object_id) && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(r.row.account_object_id)) { w.o[key] = r.row.account_object_id; filled.add("id đối tượng"); }
       const name = `${w.field}_name`, real = r.row.account_object_name;
       if (blank(w.o[name])) { if (!blank(real) && seePeople) { w.o[name] = real; filled.add("tên đối tượng"); } }
       else if (!blank(real) && norm(w.o[name]).replace(/\s+/g, " ") !== norm(real).replace(/\s+/g, " ")) warns.push(`${w.at}: tên đã ghi "${show(w.o[name], 60)}" khác tên trên MISA của mã ${ten}${seePeople ? ` ("${show(real, 60)}")` : ""}. Kiểm tra đúng đối tượng chưa.`);

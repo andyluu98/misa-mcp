@@ -192,16 +192,16 @@ test("prepareBody: quy doi dung dau ghi chu, khong sua body goc, ap dung ca ASP,
     assert.match(r.notes[0], /5 Thùng = 60 Hộp/); assert.match(r.notes.at(-1), /is_posted_finance = true không làm/);
   }
 });
-test("cau tra loi sau khi gui: de nghi, chua vao so, cac buoc, khong gui lai; loai chua do noi 'tuong tu'", async () => {
+test("cau tra loi sau khi gui: de nghi, chua vao so, cac buoc, khong gui lai; loai la, ASP noi ro chua kiem chung", async () => {
   const say = (t, p = "/amiskt/v1/save") => voucherReceipt(p, { voucher: [].concat(t).map((voucher_type) => ({ voucher_type })) });
-  for (const t of [7, "7", 13]) {
+  for (const t of [7, "7", 13, 8, [7, 8]]) {
     const s = JSON.stringify(say(t));
     for (const re of [/ĐỀ NGHỊ/, /CHƯA vào sổ/, /ba chấm cạnh nút Thêm/, /Sinh chứng từ từ đề nghị lập CT kế toán/, /Lấy dữ liệu/, /Lập CT kế toán/, /Ghi sổ/, /hai đề nghị trùng/, /không có nghĩa là hỏng/]) assert.match(s, re);
-    assert.equal(/tương tự/.test(s), t === 13); assert.ok(!/chưa kiểm chứng/.test(s), s);
+    assert.ok(!/tương tự|chưa kiểm chứng/.test(s), s);
   }
   assert.match(say(7).viec_ke_toan_can_lam[0], /Nhập kho.*Kho > Nhập kho/); assert.match(say(13).viec_ke_toan_can_lam[0], /Bán hàng > Bán hàng/);
-  for (const r of [say(8), say([7, 8]), say(99), say(undefined), say(7, "/asp/v1/save"), voucherReceipt("/amiskt/v1/save", null)]) assert.match(r.note, /chưa kiểm chứng/);
-  assert.match(say(8).viec_ke_toan_can_lam[0], /Xuất kho: .*tương tự/); assert.match(say(7, "/asp/v1/save").note, /MISA ASP/);
+  for (const r of [say([7, 99]), say(99), say(undefined), say(7, "/asp/v1/save"), voucherReceipt("/amiskt/v1/save", null)]) assert.match(r.note, /chưa kiểm chứng/);
+  assert.match(say(8).viec_ke_toan_can_lam[0], /Xuất kho: Kho > Xuất kho/); assert.match(say(7, "/asp/v1/save").note, /MISA ASP/);
   assert.equal((await verifyWrite("/amiskt/v1/save", doc(line()), async () => assert.fail("khong doc"))).trang_thai, "da_nhan_de_nghi_chua_vao_so");
   assert.match(whereToLook("/amiskt/v1/save", doc(line())), /Kho > Nhập kho/); assert.equal(whereToLook("/amiskt/v1/save_dictionary", {}), "");
 });

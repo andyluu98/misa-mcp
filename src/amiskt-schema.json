@@ -9964,139 +9964,6 @@
      "desc": "Hạn dùng",
      "in_example": false,
      "conditional": false
-    },
-    {
-     "name": "branch_id",
-     "type": "Guid?",
-     "required": true,
-     "desc": "Mã chi nhánh (lấy ở API get_dictionary với data_type = 6)",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "account_object_id",
-     "type": "Guid?",
-     "required": true,
-     "desc": "ID đối tượng (lấy ở API get_dictionary với data_type = 1)\n- có thể chỉ sử dụng account_object_code cũng có thể mapping được với danh mục",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "employee_id",
-     "type": "Guid?",
-     "required": false,
-     "desc": "Id Nhân viên (lấy ở API get_dictionary với data_type = 1 (is_employee = true))\ncó thể chỉ sử dụng employee_code cũng có thể mapping được với danh mục",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "reftype",
-     "type": "Int?",
-     "required": true,
-     "desc": "Loại chứng từ\n3402: Hóa đơn giảm giá hàng mua",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "refdate",
-     "type": "Datetime?",
-     "required": true,
-     "desc": "Ngày chứng từ (Chi tiền mặt/ Chứng từ ghi nợ)",
-     "in_example": true,
-     "conditional": false
-    },
-    {
-     "name": "posted_date",
-     "type": "Datetime?",
-     "required": true,
-     "desc": "Ngày hạch toán (Chi tiền mặt/ Chứng từ ghi nợ)",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "inv_date",
-     "type": "Datetime?",
-     "required": true,
-     "desc": "Ngày hóa đơn",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "account_object_name",
-     "type": "String",
-     "required": true,
-     "desc": "Tên nhà cung cấp/ khách hàng/ cán bộ",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "account_object_address",
-     "type": "String",
-     "required": false,
-     "desc": "Địa chỉ người nhận",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "include_invoice",
-     "type": "Int?",
-     "required": false,
-     "desc": "Có đính kèm hóa đơn không?\n0: Không kèm hóa đơn;\n1: Nhận kèm hóa đơn;\n2: Không có hóa đơn",
-     "enum": [
-      0,
-      1,
-      2
-     ],
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "inv_template_no",
-     "type": "String",
-     "required": false,
-     "desc": "Mẫu số hóa đơn",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "inv_series",
-     "type": "String",
-     "required": false,
-     "desc": "Ký hiệu hóa đơn",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "inv_no",
-     "type": "String",
-     "required": false,
-     "desc": "Số hóa đơn",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "account_object_code",
-     "type": "String",
-     "required": false,
-     "desc": "Mã nhà cung cấp",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "refno_finance",
-     "type": "String",
-     "required": true,
-     "desc": "Số chứng từ",
-     "in_example": false,
-     "conditional": false
-    },
-    {
-     "name": "exchange_rate",
-     "type": "Decimal",
-     "required": true,
-     "desc": "Tỷ giá (mặc định là 1)",
-     "in_example": false,
-     "conditional": false
     }
    ],
    "sub": {
@@ -10772,6 +10639,141 @@
       "type": "Guid?",
       "required": false,
       "desc": "FK",
+      "in_example": false,
+      "conditional": false
+     }
+    ],
+    "pu_invoice": [
+     {
+      "name": "branch_id",
+      "type": "Guid?",
+      "required": true,
+      "desc": "Mã chi nhánh (lấy ở API get_dictionary với data_type = 6)",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "account_object_id",
+      "type": "Guid?",
+      "required": false,
+      "desc": "ID đối tượng (lấy ở API get_dictionary với data_type = 1)\n- có thể chỉ sử dụng account_object_code cũng có thể mapping được với danh mục",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "employee_id",
+      "type": "Guid?",
+      "required": false,
+      "desc": "Id Nhân viên (lấy ở API get_dictionary với data_type = 1 (is_employee = true))\ncó thể chỉ sử dụng employee_code cũng có thể mapping được với danh mục",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "reftype",
+      "type": "Int?",
+      "required": true,
+      "desc": "Loại chứng từ\n3402: Hóa đơn giảm giá hàng mua",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "refdate",
+      "type": "Datetime?",
+      "required": true,
+      "desc": "Ngày chứng từ (Chi tiền mặt/ Chứng từ ghi nợ)",
+      "in_example": true,
+      "conditional": false
+     },
+     {
+      "name": "posted_date",
+      "type": "Datetime?",
+      "required": false,
+      "desc": "Ngày hạch toán (Chi tiền mặt/ Chứng từ ghi nợ)",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "inv_date",
+      "type": "Datetime?",
+      "required": true,
+      "desc": "Ngày hóa đơn",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "account_object_name",
+      "type": "String",
+      "required": false,
+      "desc": "Tên nhà cung cấp/ khách hàng/ cán bộ",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "account_object_address",
+      "type": "String",
+      "required": false,
+      "desc": "Địa chỉ người nhận",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "include_invoice",
+      "type": "Int?",
+      "required": false,
+      "desc": "Có đính kèm hóa đơn không?\n0: Không kèm hóa đơn;\n1: Nhận kèm hóa đơn;\n2: Không có hóa đơn",
+      "enum": [
+       0,
+       1,
+       2
+      ],
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "inv_template_no",
+      "type": "String",
+      "required": false,
+      "desc": "Mẫu số hóa đơn",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "inv_series",
+      "type": "String",
+      "required": false,
+      "desc": "Ký hiệu hóa đơn",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "inv_no",
+      "type": "String",
+      "required": false,
+      "desc": "Số hóa đơn",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "account_object_code",
+      "type": "String",
+      "required": false,
+      "desc": "Mã nhà cung cấp",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "refno_finance",
+      "type": "String",
+      "required": false,
+      "desc": "Số chứng từ",
+      "in_example": false,
+      "conditional": false
+     },
+     {
+      "name": "exchange_rate",
+      "type": "Decimal",
+      "required": false,
+      "desc": "Tỷ giá (mặc định là 1)",
       "in_example": false,
       "conditional": false
      }

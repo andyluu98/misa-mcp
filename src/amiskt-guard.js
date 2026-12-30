@@ -104,8 +104,15 @@ export async function prepareBody(pathname, body, readDict, who) {
 }
 
 // ---- Chung tu da gui nam o dau ----
-// Do tren AMIS Ke toan that 30/12/2026. Loai 7: da lap va ghi so tu man hinh de nghi. Loai 13: da thay trong man hinh de nghi, chua lap thu.
-const MEASURED = { 7: "Kho > Nhập kho", 13: "Bán hàng > Bán hàng (đã thấy đề nghị ở màn hình này; bước lập và ghi sổ tương tự phiếu nhập kho)" };
+// Do tren AMIS Ke toan that 30 va 31/12/2026: ca 19 loai da lap chung tu tu man hinh de nghi; loai co ghi so thi da ghi so va doi chieu ton kho, cong no.
+const MEASURED = {
+  7: "Kho > Nhập kho", 8: "Kho > Xuất kho", 9: "Kho > Chuyển kho", 19: "Kho > Kiểm kê (có thể nằm trong mục Khác)",
+  13: "Bán hàng > Bán hàng", 20: "Bán hàng > Đơn đặt hàng, loại chứng từ \"Đơn hàng\"", 11: "Bán hàng > Bán hàng, đổi loại chứng từ thành \"Hóa đơn bán hàng\"", 12: "Bán hàng > Bán hàng, đổi loại chứng từ thành \"Bán trả lại\"", 10: "Bán hàng > Bán hàng, đổi loại chứng từ thành \"Bán giảm giá\"",
+  18: "Mua hàng > Mua hàng", 17: "Mua hàng > Mua hàng, đổi loại chứng từ thành \"Mua dịch vụ\"", 16: "Mua hàng > Trả lại hàng mua", 14: "Mua hàng > Mua hàng, đổi loại chứng từ thành \"Mua giảm giá\"", 21: "Mua hàng > Mua hàng, đổi loại chứng từ thành \"Đơn mua hàng\"",
+  5: "Tiền mặt > Thu, chi tiền", 4: "Tiền mặt > Thu, chi tiền", 1: "Tiền gửi > Thu, chi tiền", 3: "Tiền gửi > Thu, chi tiền", 6: "Tổng hợp > Chứng từ nghiệp vụ khác",
+};
+// Khong co buoc ghi so.
+const NO_POST = new Set(["11", "19", "20", "21"]);
 // Phan he theo nghiep vu; ten muc tren man hinh that CHUA do nen luon noi ro la chua kiem chung.
 const MODULE = { 8: "Kho", 9: "Kho", 19: "Kho", 10: "Bán hàng", 11: "Bán hàng", 12: "Bán hàng", 20: "Bán hàng", 14: "Mua hàng", 16: "Mua hàng", 17: "Mua hàng", 18: "Mua hàng", 21: "Mua hàng", 4: "Tiền mặt (Quỹ)", 5: "Tiền mặt (Quỹ)", 1: "Tiền gửi (Ngân hàng)", 3: "Tiền gửi (Ngân hàng)", 6: "Tổng hợp" };
 const SCREEN = '"Sinh chứng từ từ đề nghị lập CT kế toán"';
@@ -118,11 +125,11 @@ function voucherPlaces(pathname, body) {
     const ten = voucherSpec(t)?.title || (t ? `Loại chứng từ ${t.replace(/[^\w-]/g, "").slice(0, 10)}` : "Chứng từ");
     return measured(t) ? `${ten}: ${MEASURED[t]}` : `${ten}: danh sách chứng từ này trong phân hệ ${MODULE[t] || "tương ứng"} (tương tự phiếu nhập kho, chưa kiểm chứng trên MISA thật)`;
   });
-  return { rows, all: types.length > 0 && types.every(measured) };
+  return { rows, all: types.length > 0 && types.every(measured), post: !types.length || types.some((t) => !NO_POST.has(t)) };
 }
 // Cau tra loi sau khi MISA nhan chung tu: noi dung su that, kem viec ke toan phai lam.
 export function voucherReceipt(pathname, body) {
-  const { rows, all } = voucherPlaces(pathname, body);
+  const { rows, all, post } = voucherPlaces(pathname, body);
   const app = isAsp(pathname) ? "MISA ASP" : "AMIS Kế toán";
   return {
     verified: "khong_tu_kiem_duoc",
@@ -130,10 +137,10 @@ export function voucherReceipt(pathname, body) {
     note: `MISA đã nhận chứng từ dưới dạng ĐỀ NGHỊ lập chứng từ kế toán. Chứng từ CHƯA vào sổ, tồn kho và công nợ CHƯA thay đổi cho tới khi kế toán lập chứng từ và ghi sổ trên ${app}.${all ? "" : ` Các bước dưới đây đã kiểm chứng với phiếu nhập kho trên AMIS Kế toán; ${isAsp(pathname) ? "MISA ASP" : "loại chứng từ ghi \"tương tự\""} chưa kiểm chứng, tên màn hình có thể khác.`}`,
     viec_ke_toan_can_lam: [
       `Mở ${app}, vào danh sách chứng từ. ${rows.join("; ")}.`,
-      `Bấm nút ba chấm cạnh nút Thêm, chọn ${SCREEN}.`,
+      `Bấm nút ba chấm cạnh nút Thêm, chọn ${SCREEN}. Phân hệ chưa có chứng từ nào thì bấm "Xem danh sách chứng từ" trước; không thấy nút thì cuộn ngang sang phải.`,
       'Chọn khoảng ngày có chứng từ, bấm "Lấy dữ liệu".',
-      'Chọn đúng đề nghị, bấm "Lập CT kế toán". Chứng từ được tạo ở trạng thái chưa ghi sổ, kể cả khi đã gửi is_posted_finance = true.',
-      'Mở chứng từ vừa lập, kiểm tra số lượng, số tiền rồi bấm "Ghi sổ". Sau bước này tồn kho, công nợ mới thay đổi.',
+      'Chọn đúng đề nghị, bấm "Lập CT kế toán". Chứng từ được tạo ở trạng thái chưa ghi sổ, kể cả khi đã gửi is_posted_finance = true. Báo "Không thành công" thì bấm "Xem danh sách lỗi" để đọc nguyên nhân.',
+      ...(post ? ['Kiểm tra số lượng, số tiền của chứng từ vừa lập rồi bấm "Ghi sổ" (chọn được nhiều chứng từ trong danh sách). Sau bước này tồn kho, công nợ mới thay đổi. Trong cùng một ngày, lập chứng từ nhập trước chứng từ xuất, nếu không AMIS báo xuất vượt tồn.'] : []),
     ],
     khong_gui_lai: "KHÔNG gửi lại chứng từ này khi chưa thấy trong danh sách chứng từ: gửi lại sẽ tạo hai đề nghị trùng nhau. Tìm trong màn hình đề nghị trước.",
     callback: isAsp(pathname) ? "MISA ASP không có API đọc kết quả xử lý: MISA chỉ gửi kết quả về địa chỉ callback đã đăng ký. Kiểm tra trên màn hình đề nghị." : "amiskt_callback_results trả rỗng không có nghĩa là hỏng: kết quả này vẫn rỗng cả khi chứng từ đã được lập xong.",
