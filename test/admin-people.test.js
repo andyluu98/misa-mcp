@@ -89,6 +89,44 @@ test("sua vai tro cua nhom: ca nhom doi ngay; vai tro con nguoi giu thi khong xo
   assert.equal(cmd(s, "xoa-vai-tro", "ke-toan-vien", "--xac-nhan").code, 0);
   assert.equal(s.roles()["ke-toan-vien"], undefined);
 });
+test("nhieu nguoi: mot nguoi khong lam duoc thi nhung nguoi sau van xong va bao ro ai chua", () => {
+  const s = fresh(); s.addMany([1, 2, 3].map((i) => ({ ten: `K${i}`, vai_tro: "ke-toan-vien", het_han: year() })));
+  cmd(s, "cap-quyen", "nv002,nv003", "ghi", "hoa_don_phat_hanh", "--ngay", "5", "--xac-nhan");
+  const r = cmd(s, "thu-quyen", "nv001,nv002,nv003", "ghi", "hoa_don_phat_hanh");
+  assert.equal(r.code, 1); assert.match(r.error, /1\/3/); assert.match(r.error, /nv001/);
+  for (const id of ["nv002", "nv003"]) assert.equal(can(s, id, "ghi", "hoa_don_phat_hanh"), false);
+});
+test("nhat ky khong ghi duoc: thay doi van co hieu luc cho ca danh sach va bao ro", () => {
+  const s = fresh(); s.addMany([1, 2].map((i) => ({ ten: `K${i}`, vai_tro: "thu-kho", het_han: year() })));
+  fs.rmSync(path.join(s.dir, "nhat-ky"), { recursive: true, force: true }); fs.writeFileSync(path.join(s.dir, "nhat-ky"), "x");
+  const keep = process.stderr.write; let err = ""; process.stderr.write = (t) => { err += t; return true; };
+  let r; try { r = cmd(s, "khoa", "nv001,nv002"); } finally { process.stderr.write = keep; }
+  assert.equal(r.code, 1); assert.match(err, /ĐÃ có hiệu lực/); assert.ok(s.get("nv001").khoa && s.get("nv002").khoa);
+});
+test("quay ve vai tro mau: in khac biet, nguoi bi anh huong; lich su theo nguoi thay duoc", () => {
+  const s = fresh(); s.add({ ten: "A", vai_tro: "ke-toan-vien", het_han: year() });
+  cmd(s, "sua-vai-tro", "ke-toan-vien", "--bot-xem", "cong_no", "--xac-nhan");
+  const x = cmd(s, "dung-vai-tro-mau");
+  assert.equal(x.code, 2); assert.match(x.text, /thêm xem: cong_no/); assert.match(x.text, /nv001/); assert.equal(can(s, "nv001", "xem", "cong_no"), false);
+  assert.equal(cmd(s, "dung-vai-tro-mau", "--xac-nhan").code, 0); assert.equal(can(s, "nv001", "xem", "cong_no"), true);
+  const t = cmd(s, "lich-su-quyen", "nv001").text;
+  assert.match(t, /bớt xem: cong_no/); assert.match(t, /thêm xem: cong_no/);
+});
+test("bot quyen cua vai tro ma co nguoi giu quyen them trung: noi ro", () => {
+  const s = fresh(); s.add({ ten: "A", vai_tro: "ke-toan-vien", het_han: year() });
+  cmd(s, "cap-quyen", "nv001", "ghi", "doi_tuong", "--ngay", "300"); cmd(s, "sua-vai-tro", "ke-toan-vien", "--them-ghi", "doi_tuong", "--xac-nhan");
+  assert.match(cmd(s, "sua-vai-tro", "ke-toan-vien", "--bot-ghi", "doi_tuong").text, /vẫn giữ quyền vừa bớt.*nv001/);
+});
+test("ten vai tro co ky tu dieu khien bi tu choi; phien ban nhan vien moi khong doan duoc", () => {
+  assert.throws(() => parseRoles(JSON.stringify({ a: { ten: "Kho\u001b[8m", xem: [] } })), /ký tự điều khiển/);
+  const s = fresh(); s.addMany([1, 2, 3].map((i) => ({ ten: `K${i}`, vai_tro: "thu-kho", het_han: year() })));
+  assert.equal(new Set(s.data().nhan_vien.map((u) => u.phien_ban)).size, 3);
+});
+test("bot truoc, them sau: bo het quyen ghi roi them mot quyen", () => {
+  const s = fresh();
+  assert.equal(cmd(s, "them-vai-tro", "thu-quy", "Thủ quỹ", "--giong", "ke-toan-vien", "--bot-ghi", "tat-ca", "--them-ghi", "ct_thu_chi", "--xac-nhan").code, 0);
+  assert.deepEqual(s.roles()["thu-quy"].ghi, ["ct_thu_chi"]);
+});
 test("bot mot phan cua 'xem tat ca': liet ke ro phan con lai, khong con '*'", () => {
   const s = fresh();
   assert.equal(cmd(s, "sua-vai-tro", "giam-doc", "--bot-xem", "ky_so", "--xac-nhan").code, 0);

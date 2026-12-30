@@ -328,6 +328,9 @@ async function amisktReadDict(data_type, take = 200, skip = 0) {
 // ---- Xac nhan bang nguoi that qua MCP elicitation (neu client ho tro) ----
 const canElicit = () => !!srv().server.getClientCapabilities()?.elicitation;
 const ELICIT_TIMEOUT_MS = 300000;
+// Moi hop hoi giu mot ket noi toi 5 phut: gioi han theo nguoi de mot nguoi khong chiem het ket noi cua cong ty.
+const MAX_WAITING = 5;
+const waiting = new Map(); // ma nhan vien -> so hop hoi dang cho
 const DECLINE_LOCK_MS = 600000; // sau khi nguoi dung tu choi: chan hoi lai cung noi dung 10 phut
 const declinedSpecs = new Map(); // specHash -> het han
 // Lam sach chuoi dua vao ban tom tat: bo ky tu dieu khien (ke ca xuong dong), bidi, zero-width; cat <= n ky tu.
@@ -498,6 +501,8 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
     if (canElicit()) {
+      const me = who()?.id;
+      if (me && (waiting.get(me) || 0) >= MAX_WAITING) return { executed: false, error: `Đang có ${MAX_WAITING} yêu cầu ghi chờ người dùng xác nhận. Trả lời các yêu cầu đó trước rồi gửi tiếp. Lệnh KHÔNG được thực thi.` };
       // Client co elicitation: NGUOI THAT phai bam dong y; confirm_token do agent cung cap bi bo qua (tranh agent tu xac nhan).
       const specHash = specHashOf(spec);
       const nowMs = Date.now();
@@ -507,10 +512,13 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
       let message;
       try { message = humanSummary({ code, m, tpl, path_params, query, headers, body }, notes, validation); } catch (e) { return { executed: false, error: e?.message || String(e) }; }
       let res;
+      if (me) waiting.set(me, (waiting.get(me) || 0) + 1);
       try {
         res = await srv().server.elicitInput({ message, requestedSchema: { type: "object", properties: {} } }, { timeout: ELICIT_TIMEOUT_MS, relatedRequestId: calls.getStore().extra?.requestId });
       } catch (e) {
         return { executed: false, error: `Không hỏi được người dùng qua giao diện xác nhận (${e?.message || e}). Lệnh KHÔNG được thực thi.` };
+      } finally {
+        if (me) { const n = waiting.get(me) - 1; if (n > 0) waiting.set(me, n); else waiting.delete(me); }
       }
       const tok = issueToken(spec);
       consumeToken(spec, tok); // token dung 1 lan, tieu thu ngay du dong y hay tu choi

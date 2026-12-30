@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { env, allowWrite, PRODUCTS, configured, REPO_ROOT } from "./config.js";
 import { UserStore, dataDir, vnDay } from "./users.js";
-import { SCOPES, ACTION_IDS, ACTION_NAMES, isScope, isSensitive, hasApi, roleAllows, roleWarnings, activeGrants, effectiveRole, parseRoles } from "./permissions.js";
+import { DEFAULT_ROLES, SCOPES, ACTION_IDS, ACTION_NAMES, isScope, isSensitive, hasApi, roleAllows, roleWarnings, activeGrants, effectiveRole, parseRoles } from "./permissions.js";
 import { AuditLog } from "./audit.js";
 import { serverConfig } from "./http-server.js";
 
@@ -36,7 +36,7 @@ VAI TRÒ (nhóm nhân sự). Không có --xac-nhan thì chỉ xem trước, chư
   them-vai-tro <mã> "<tên>" --giong <mã vai trò có sẵn> [thay đổi] --xac-nhan
   sua-vai-tro <mã> [thay đổi] --xac-nhan
       thay đổi: --them-xem a,b  --bot-xem a,b  --them-ghi a,b  --bot-ghi a,b  --them-xoa a,b  --bot-xoa a,b
-                --an-gia co|khong  --ten "<tên mới>"
+                --an-gia co|khong  --ten "<tên mới>"      (bớt trước, thêm sau; --bot-ghi tat-ca: bỏ hết quyền ghi)
   xoa-vai-tro <mã> --xac-nhan                          Chỉ xóa được khi không còn ai giữ
   xuat-vai-tro > ban-nhap.json                         Lấy toàn bộ vai trò ra tệp để sửa nhiều chỗ
   ap-dung-vai-tro [--xac-nhan] < ban-nhap.json         Kiểm tra, so sánh rồi mới áp dụng
@@ -111,15 +111,16 @@ function patchRole(r, o) {
   for (const h of ACTION_IDS) {
     let l = [...(r[h] || [])];
     const list = (k) => (o[k] === undefined ? [] : need(o[k], `giá trị của --${k}`).split(",").map((s) => s.trim()).filter(Boolean));
-    for (const s of list(`them-${h}`)) {
-      if (s === "*" || s === "tat-ca") { if (h !== "xem") throw new Error('Chỉ quyền "xem" được dùng "tat-ca"; quyền ghi, xóa phải liệt kê từng nghiệp vụ.'); l = ["*"]; } else if (!l.includes("*") && !l.includes(scope(s))) l.push(s);
-    }
     for (const s of list(`bot-${h}`)) {
       if (s === "*" || s === "tat-ca") { l = []; continue; }
       scope(s);
       if (l.includes("*")) l = Object.keys(SCOPES).filter((x) => hasApi("xem", x)); // dang xem tat ca ma bot mot phan: liet ke ro phan con lai
       if (!l.includes(s)) throw new Error(`Vai trò không có quyền ${ACTION_NAMES[h]} "${s}" để bớt.`);
       l = l.filter((x) => x !== s);
+    }
+    // Bot truoc, them sau: "--bot-ghi tat-ca --them-ghi ct_thu_chi" = chi con phieu thu chi.
+    for (const s of list(`them-${h}`)) {
+      if (s === "*" || s === "tat-ca") { if (h !== "xem") throw new Error('Chỉ quyền "xem" được dùng "tat-ca"; quyền ghi, xóa phải liệt kê từng nghiệp vụ.'); l = ["*"]; } else if (!l.includes("*") && !l.includes(scope(s))) l.push(s);
     }
     r[h] = l;
   }
@@ -236,8 +237,16 @@ function parse(argv) {
 export function run(argv, store = new UserStore(dataDir())) {
   const { o, cmd, a } = parse(argv);
   const audit = new AuditLog(store.dir);
-  const boi = process.env.SUDO_USER || (() => { try { return os.userInfo().username; } catch { return "?"; } })();
-  const log = (viec, nguoi, them) => audit.write({ su_kien: "quan_ly", viec, boi, nguoi, ...them });
+  const boi = process.env.MISA_NGUOI_LAM || process.env.SUDO_USER || (() => { try { return os.userInfo().username; } catch { return "?"; } })();
+  // Thay doi da co hieu luc truoc khi ghi nhat ky: ghi hong thi noi ro la DA doi, khong de quan tri tuong la chua.
+  let noLog = false;
+  const log = (viec, nguoi, them) => { try { audit.write({ su_kien: "quan_ly", viec, boi, nguoi, ...them }); } catch (e) { if (!noLog) note(`CẢNH BÁO: thay đổi ĐÃ có hiệu lực nhưng KHÔNG ghi được nhật ký (${e.message}). Kiểm tra ổ đĩa.`); noLog = true; } };
+  // Lam cho tung nguoi; mot nguoi hong khong lam dung nhung nguoi sau.
+  const each = (list, fn) => {
+    const errs = [];
+    for (const u of list) try { fn(u); } catch (e) { errs.push(`${u.id}: ${e.message}`); }
+    if (errs.length) throw new Error(`${errs.length}/${list.length} người CHƯA làm được, những người còn lại đã xong:\n  ${errs.join("\n  ")}`);
+  };
   const user = (id) => { const u = store.get(id); if (!u) throw new Error(`Không có nhân viên "${id}".`); return u; };
   const users = (v) => ids(v).map(user); // kiem du moi nguoi truoc khi doi nguoi dau tien
   const roles = () => store.roles();
@@ -248,19 +257,25 @@ export function run(argv, store = new UserStore(dataDir())) {
     try { cur = roles(); } catch (e) { if (!opt?.allowBroken) throw e; out(`Tệp vai trò hiện tại đang hỏng: ${e.message}`); }
     const next = fn(structuredClone(cur));
     const d = diffRoles(cur, next);
-    if (!d.length) { out("Không có gì thay đổi."); return 0; }
+    if (!d.length && !opt?.commit) { out("Không có gì thay đổi."); return 0; }
     UserStore.keepHolders(store.data().nhan_vien, next);
     for (const x of d) {
       const h = holders(x.id);
       out(`${x.id}: ${x.dong.join("; ")}`);
       if (h.length) out(`  Ảnh hưởng ${h.length} người: ${h.map((u) => `${u.id} ${u.ten}`).join(", ")}`);
+      const keep = h.flatMap((u) => activeGrants(u).filter((g) => next[x.id] && !roleAllows(next[x.id], g.hanh_dong, g.nghiep_vu) && roleAllows(cur[x.id], g.hanh_dong, g.nghiep_vu)).map((g) => `${u.id} (${g.hanh_dong} ${g.nghiep_vu} đến hết ${vnDate(g.het_han)})`));
+      if (keep.length) out(`  LƯU Ý: vẫn giữ quyền vừa bớt vì đang có quyền thêm riêng: ${keep.join(", ")}. Thu bằng lệnh thu-quyen.`);
       if (x.nhay_cam) out("  LƯU Ý: có quyền phát hành, ký số, gửi tài liệu ký hoặc xóa.");
       if (next[x.id]) for (const w of roleWarnings(next[x.id])) out(`  LƯU Ý: ${w}`);
     }
     if (!o["xac-nhan"]) { out("\nMới là bản xem trước, CHƯA áp dụng. Chạy lại đúng lệnh này kèm --xac-nhan để áp dụng."); return 2; }
     const seen = JSON.stringify(cur);
-    const r = store.changeRoles((c) => { if (Object.keys(cur).length && JSON.stringify(c) !== seen) throw new Error("Vai trò vừa bị người khác sửa. Chạy lại để xem khác biệt mới."); return next; }, opt);
-    for (const x of diffRoles(r.cu, r.moi)) log(viec, undefined, { vai_tro: x.id, chi_tiet: x.dong.join("; "), so_nguoi: holders(x.id).length });
+    if (opt?.commit) opt.commit();
+    else store.changeRoles((c) => { if (Object.keys(cur).length && JSON.stringify(c) !== seen) throw new Error("Vai trò vừa bị người khác sửa. Chạy lại để xem khác biệt mới."); return next; }, opt);
+    for (const x of d) {
+      const h = holders(x.id).map((u) => u.id);
+      log(viec, undefined, { vai_tro: x.id, chi_tiet: x.dong.join("; "), so_nguoi: h.length, anh_huong: Array.from({ length: Math.ceil(h.length / 40) }, (_, i) => h.slice(i * 40, i * 40 + 40).join(",")) });
+    }
     out("\nĐã áp dụng, có hiệu lực ngay. Bản cũ được giữ trong thư mục vai-tro-cu.");
     return 0;
   };
@@ -320,31 +335,32 @@ export function run(argv, store = new UserStore(dataDir())) {
     case "doi-vai-tro": {
       const list = users(a[0]), r = need(a[1], "mã vai trò");
       store.checkRole(r);
-      for (const u of list) {
+      each(list, (u) => {
         const g = activeGrants(u).length, cu = store.setRole(u.id, r);
         log("doi_vai_tro", u.id, { vai_tro: r, chi_tiet: `${cu} thành ${r}${g ? `, bỏ ${g} quyền thêm` : ""}` });
         out(`Đã đổi vai trò của ${u.id} ${u.ten}: ${cu} thành ${r}.${g ? ` Đã bỏ ${g} quyền thêm của vai trò cũ.` : ""}`);
-      }
+      });
       break;
     }
     case "doi-ten": { const u = user(need(a[0], "mã nhân viên")), cu = store.rename(u.id, need(a[1], "họ tên mới")); log("doi_ten", u.id, { chi_tiet: `"${cu}" thành "${store.get(u.id).ten}"` }); out(`Đã đổi tên ${u.id}: ${cu} thành ${store.get(u.id).ten}.`); break; }
     case "gia-han": {
       const list = users(a[0]), h = expiry(o.ngay);
-      for (const u of list) { store.extend(u.id, h); log("gia_han", u.id, { chi_tiet: `${vnDate(u.het_han)} thành ${vnDate(h)}` }); out(`${u.id} ${u.ten}: hạn mới đến ${vnDate(h)} (trước là ${vnDate(u.het_han)}).${u.khoa ? " Người này vẫn đang bị khóa." : ""}`); }
+      each(list, (u) => { store.extend(u.id, h); log("gia_han", u.id, { chi_tiet: `${vnDate(u.het_han)} thành ${vnDate(h)}` }); out(`${u.id} ${u.ten}: hạn mới đến ${vnDate(h)} (trước là ${vnDate(u.het_han)}).${Date.parse(h) < Date.parse(u.het_han) ? " LƯU Ý: hạn mới NGẮN hơn hạn cũ." : ""}${u.khoa ? " Người này vẫn đang bị khóa." : ""}`); });
       break;
     }
-    case "khoa": for (const u of users(a[0])) { store.setLocked(u.id, true); log("khoa", u.id); out(`Đã khóa ${u.id}. Mọi kết nối của người này mất hiệu lực ngay.`); } break;
+    case "khoa": each(users(a[0]), (u) => { store.setLocked(u.id, true); log("khoa", u.id); out(`Đã khóa ${u.id}. Mọi kết nối của người này mất hiệu lực ngay.`); }); break;
     case "mo-khoa": {
       const list = users(a[0]);
       if (o.ngay !== undefined && !o["ma-moi"]) throw new Error("--ngay chỉ dùng cùng --ma-moi. Muốn gia hạn thì dùng lệnh gia-han.");
       const h = (u) => (o.ngay === undefined && Date.parse(u.het_han) > Date.now() ? u.het_han : expiry(o.ngay, 365));
-      for (const u of list) {
+      each(list, (u) => {
         const code = o["ma-moi"] ? store.reissue(u.id, h(u)) : null;
         store.setLocked(u.id, false);
         log("mo_khoa", u.id, code ? { chi_tiet: "cấp mã mới" } : {});
         out(code ? `Đã mở khóa ${u.id}, mã cũ đã bỏ.` : `Đã mở khóa ${u.id}. Mã cá nhân CŨ dùng lại được; nếu không chắc mã còn kín thì chạy: cap-lai-ma ${u.id}`);
         if (code) showCode(u.id, code, store.get(u.id).het_han);
-      }
+        if (activeGrants(u).length) out(`LƯU Ý: ${u.id} còn ${activeGrants(u).length} quyền thêm chưa hết hạn. Thu lại nếu không cần: thu-quyen ${u.id}`);
+      });
       break;
     }
     case "cap-lai-ma": {
@@ -368,20 +384,21 @@ export function run(argv, store = new UserStore(dataDir())) {
         const before = effectiveRole(u, rs), after = effectiveRole({ ...u, quyen_them: [...activeGrants(u), g] }, rs);
         const warn = after ? roleWarnings(after).filter((w) => !roleWarnings(before).includes(w)) : [];
         if (after?.an_gia && hanh_dong === "xem" && nghiep_vu === "hoa_don_dau_vao") warn.push("Số tiền trên hóa đơn đầu vào vẫn bị ẩn vì vai trò đang ẩn giá.");
+        if (after && hanh_dong !== "xem" && hasApi("xem", nghiep_vu) && !roleAllows(after, "xem", nghiep_vu)) warn.push(`Người này chưa được xem "${SCOPES[nghiep_vu]}" nên có thể thiếu thông tin để thực hiện. Cấp thêm: cap-quyen ${u.id} xem ${nghiep_vu} --ngay ${n}`);
         for (const w of warn) out(`LƯU Ý (${u.id}): ${w}`);
       }
       if (isSensitive(hanh_dong, nghiep_vu) && !o["xac-nhan"]) { out(`\nĐây là quyền quan trọng: ${ACTION_NAMES[hanh_dong]} "${SCOPES[nghiep_vu]}" cho ${list.map((u) => `${u.id} ${u.ten}`).join(", ")}, đến hết ${vnDate(het_han)}.\nCHƯA cấp. Chạy lại đúng lệnh này kèm --xac-nhan để cấp.`); return 2; }
-      for (const u of list) {
+      each(list, (u) => {
         store.grant(u.id, { hanh_dong, nghiep_vu, het_han, ly_do: o["ly-do"] ? clean(o["ly-do"]) : undefined });
         log("cap_quyen", u.id, { chi_tiet: `${ACTION_NAMES[hanh_dong]} ${nghiep_vu} đến hết ${vnDate(het_han)}${o["ly-do"] ? `, lý do: ${o["ly-do"]}` : ""}` });
         out(`Đã cấp cho ${u.id} ${u.ten}: ${ACTION_NAMES[hanh_dong]} "${SCOPES[nghiep_vu]}", đến hết ${vnDate(het_han)} thì tự hết.`);
-      }
+      });
       break;
     }
     case "thu-quyen": {
       const list = users(a[0]);
       if (a[1]) { action(a[1]); scope(a[2]); }
-      for (const u of list) { const g = store.revoke(u.id, a[1], a[2]); log("thu_quyen", u.id, { chi_tiet: g.map((x) => `${x?.hanh_dong} ${x?.nghiep_vu}`).join("; ") }); out(`Đã thu của ${u.id} ${u.ten}: ${g.map((x) => `${x?.hanh_dong} ${x?.nghiep_vu}`).join("; ")}.`); }
+      each(list, (u) => { const g = store.revoke(u.id, a[1], a[2]); log("thu_quyen", u.id, { chi_tiet: g.map((x) => `${x?.hanh_dong} ${x?.nghiep_vu}`).join("; ") }); out(`Đã thu của ${u.id} ${u.ten}: ${g.map((x) => `${x?.hanh_dong} ${x?.nghiep_vu}`).join("; ")}.`); });
       break;
     }
     case "quyen-them": {
@@ -419,8 +436,8 @@ export function run(argv, store = new UserStore(dataDir())) {
     case "xuat-vai-tro": out(JSON.stringify(roles(), null, 2)); note('Sửa xong thì chạy: ap-dung-vai-tro < tệp. Xem mã nghiệp vụ bằng lệnh nghiep-vu.'); break;
     case "ap-dung-vai-tro": { const next = parseRoles(readStdin("tệp vai trò")); return applyRoles("ap_dung_vai_tro", () => next, { allowBroken: true }); }
     case "dung-vai-tro-mau":
-      if (!o["xac-nhan"]) { out("Lệnh này bỏ mọi vai trò công ty tự đặt (giữ một bản trong thư mục vai-tro-cu). CHƯA làm gì. Chạy lại kèm --xac-nhan để thực hiện."); return 2; }
-      store.useDefaultRoles(); log("dung_vai_tro_mau"); out("Đã quay về vai trò mẫu."); break;
+      out("Bỏ mọi vai trò công ty tự đặt, quay về vai trò mẫu:");
+      return applyRoles("dung_vai_tro_mau", () => structuredClone(DEFAULT_ROLES), { allowBroken: true, commit: () => store.useDefaultRoles() });
 
     case "ai-duoc": {
       const h = action(a[0]), s = scope(a[1]), rs = roles();
@@ -440,7 +457,7 @@ export function run(argv, store = new UserStore(dataDir())) {
       for (const f of files) for (const line of fs.readFileSync(path.join(audit.dir, f), "utf8").split("\n")) {
         if (!line.includes('"su_kien":"quan_ly"')) continue;
         let r; try { r = JSON.parse(line); } catch { continue; }
-        if (r.su_kien !== "quan_ly" || (a[0] && r.nguoi !== a[0] && r.vai_tro !== a[0])) continue;
+        if (r.su_kien !== "quan_ly" || (a[0] && r.nguoi !== a[0] && r.vai_tro !== a[0] && ![r.anh_huong].flat().some((s) => String(s).split(",").includes(a[0])))) continue;
         n++;
         out(clean([`${vnDate(r.luc)} ${new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 16)}`, r.viec, [r.nguoi, r.nguoi && store.get(r.nguoi)?.ten].filter(Boolean).join(" ") || r.vai_tro || "toàn công ty", r.chi_tiet || (r.nguoi && r.vai_tro) || "", `người làm: ${r.boi || "không rõ"}`].filter(Boolean).join(" | ")));
       }
@@ -457,7 +474,7 @@ export function run(argv, store = new UserStore(dataDir())) {
       if (o.nguoi) rows = rows.filter((r) => r.hong || r.nguoi === o.nguoi);
       if (o["bi-chan"]) rows = rows.filter((r) => r.hong || String(r.ket_qua).startsWith("bi_chan"));
       const ten = new Map(store.data().nhan_vien.map((u) => [u.id, u.ten]));
-      for (const r of rows.slice(-n)) out(clean([r.hong ? "--:--:--" : new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${ten.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu, r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua, r.chi_tiet || (r.su_kien === "quan_ly" && r.vai_tro), r.ly_do, r.tham_so && JSON.stringify(r.tham_so), r.noi_dung && JSON.stringify(r.noi_dung)].filter(Boolean).join(" | ")));
+      for (const r of rows.slice(-n)) out(clean([r.hong ? "--:--:--" : new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${ten.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu, r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua, r.chi_tiet || (r.su_kien === "quan_ly" && r.vai_tro), r.su_kien === "quan_ly" && `người làm: ${r.boi || "không rõ"}`, r.ly_do, r.tham_so && JSON.stringify(r.tham_so), r.noi_dung && JSON.stringify(r.noi_dung)].filter(Boolean).join(" | ")));
       out(`\n${Math.min(n, rows.length)}/${rows.length} dòng.`);
       break;
     }
@@ -472,7 +489,7 @@ export function run(argv, store = new UserStore(dataDir())) {
     }
     default: out(HELP);
   }
-  return 0;
+  return noLog ? 1 : 0;
 }
 
 const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };

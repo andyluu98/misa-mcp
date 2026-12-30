@@ -182,7 +182,7 @@ test("dang nhap don dap: nguoi da tung dang nhap khong bi day ung dung ra; token
   for (let i = 0; i < 60; i++) S.provider.issue(L.client.client_id, u.id, S.store.get(u.id).phien_ban, "f");
   assert.ok(Object.values(S.provider.db.tokens).filter((x) => x.user === u.id).length <= 40);
   // Hai thiet bi thay nhau lam moi 60 lan: khong thiet bi nao bi dang xuat oan, thiet bi thu ba de yen van con
-  const v = S.add("thu-kho"), ver = 1, id = L.client.client_id;
+  const v = S.add("thu-kho"), ver = S.store.get(v.id).phien_ban, id = L.client.client_id;
   let a = S.provider.issue(id, v.id, ver, "A"), b = S.provider.issue(id, v.id, ver, "B");
   const c = S.provider.issue(id, v.id, ver, "C");
   for (let i = 0; i < 60; i++) {

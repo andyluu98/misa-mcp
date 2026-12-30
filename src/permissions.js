@@ -134,7 +134,7 @@ function checkReftype(k, v, allowed, label) {
   if (v !== null && !(["string", "number"].includes(typeof v) && allowed.has(String(v)))) throw new PermissionError(`${label}.reftype=${String(v).slice(0, 20)} không thuộc loại chứng từ này.`);
 }
 // Trang thai phat hanh, huy, xoa hoa don gan trong chung tu ban hang: la viec cua nguoi duoc phat hanh hoa don, khong phai nguoi lap chung tu.
-const PUBLISH_KEY = /publish|^is_invoice_(cancel|deleted)$/;
+const PUBLISH_KEY = /publish|^is_invoice_(cancel|deleted)$|^(is_)?send_(tax|email)/;
 const setsPublish = (o) => Object.entries(o).some(([k, v]) => PUBLISH_KEY.test(fold(k)) && ![undefined, null, "", 0, "0", false, "false"].includes(v));
 function checkVoucher(it, label) {
   let publish = setsPublish(it);
@@ -253,6 +253,7 @@ export function validateRoles(roles) {
   for (const [id, r] of Object.entries(roles)) {
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error(`Mã vai trò "${id}" không hợp lệ (chữ thường không dấu, số, dấu gạch nối).`);
     if (!isObj(r) || typeof r.ten !== "string" || !r.ten.trim() || r.ten.length > 80) throw new Error(`Vai trò "${id}" thiếu "ten" (1 đến 80 ký tự).`);
+    if (/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/.test(r.ten)) throw new Error(`Vai trò "${id}": "ten" có ký tự điều khiển không hợp lệ.`);
     for (const k of Object.keys(r)) if (!["ten", "xem", "ghi", "xoa", "an_gia"].includes(k)) throw new Error(`Vai trò "${id}" có trường lạ "${k}".`);
     if (r.an_gia !== undefined && typeof r.an_gia !== "boolean") throw new Error(`Vai trò "${id}": "an_gia" phải là true hoặc false.`);
     for (const a of Object.keys(ACTIONS)) {
@@ -362,6 +363,15 @@ function checkLoggable({ body, query, path }) {
   const q = Object.entries(query || {});
   if (q.length > 10 || q.some(([k, v]) => k.length > 60 || String(v).length > 250) || String(path).length > 280) throw new PermissionError("Lệnh ghi có quá nhiều hoặc quá dài tham số trên đường dẫn.");
 }
+// Xu ly hoa don: don vi tren duong dan phai do may chu tu dien theo cau hinh. Nhan vien dien tay = sang don vi, phap nhan khac.
+const TENANT = /^\{(subscribers?id|organizations?id|companytaxcode)\}$/i;
+const segments = (p) => String(p).replace("{subscribersID/{", "{subscribersID}/{").split("/").filter(Boolean);
+function checkTenantPath(matches, path) {
+  const real = segments(path);
+  for (const ep of matches) segments(ep.path).forEach((s, i) => { if (TENANT.test(s) && !TENANT.test(real[i] || "")) throw new PermissionError(`Tham số ${s} do hệ thống tự điền theo đơn vị đã cấu hình, không được đặt tay. Bỏ trống tham số này.`); });
+}
+// Tep hoa don (PDF, XML, ZIP) chua san don gia: khong loc duoc nen vai tro an gia khong duoc tai.
+const PRICE_FILES = new Set(["MEINVOICEBOT:13", "MEINVOICEBOT:14"]);
 export function authorizeCall(role, { code, method, path, matches, body, read, query, headers }) {
   for (const h of Object.keys(headers || {})) if (!HEADERS_OK.has(h.toLowerCase())) throw new PermissionError(`Không được đặt header "${h.slice(0, 40)}" ở chế độ máy chủ.`);
   // Ma so thue phai la ma da cau hinh: nhan vien khong tu doi sang phap nhan khac.
@@ -369,6 +379,8 @@ export function authorizeCall(role, { code, method, path, matches, body, read, q
   for (const [h, v] of Object.entries(headers || {})) if (String(v) !== String(tax ?? "")) throw new PermissionError(`Mã số thuế ở header "${h}" khác với công ty đã cấu hình trên máy chủ. Bỏ trống để hệ thống tự điền.`);
   if ((code === "AMISKT" || code === "ASP") && query && Object.keys(query).length) throw new PermissionError("API này chỉ nhận tham số trong body, không nhận tham số trên đường dẫn.");
   if (!matches?.length) throw new PermissionError(`${method} ${path} không có trong danh mục API đã xếp quyền nên bị chặn theo mặc định.`);
+  if (code === "MEINVOICEBOT") checkTenantPath(matches, path);
+  if (role?.an_gia && matches.some((ep) => PRICE_FILES.has(ep.id))) throw new PermissionError(`Vai trò "${role.ten}" đang ẩn giá nên không được tải tệp hóa đơn đầu vào.`);
   if (!read) checkLoggable({ body, query, path });
   const need = [];
   for (const ep of matches) {

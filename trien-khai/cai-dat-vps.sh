@@ -3,6 +3,7 @@
 # Chạy từ thư mục mã nguồn:  sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
 # Chạy lại được nhiều lần: giữ nguyên tệp cấu hình, danh sách nhân viên và nhật ký đang có.
 set -euo pipefail
+umask 022
 
 DOMAIN="${1:-}"
 APP=/opt/misa-mcp
@@ -49,33 +50,38 @@ say "2/7 Cài Node.js 22 và Caddy từ kho chính thức"
 if [ ! -x /usr/bin/node ] || [ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg
   echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-  apt_cho update -q && apt_cho install -yq nodejs
+  apt_cho update -q
+  apt_cho install -yq nodejs
 fi
 if ! command -v caddy >/dev/null; then
   curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-  apt_cho update -q && apt_cho install -yq caddy
+  apt_cho update -q
+  apt_cho install -yq caddy
 fi
 
 say "3/7 Tạo tài khoản riêng và chép chương trình"
 id "$USR" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$USR"
-install -d -m 0755 -o root -g root "$APP"
 install -d -m 0750 -o root -g "$USR" "$ETC"
 install -d -m 0700 -o "$USR" -g "$USR" "$DATA"
+# Dựng trọn bộ bản mới (mã nguồn và thư viện) ở thư mục riêng, thử xong mới thay: hỏng giữa chừng thì bản đang chạy còn nguyên.
 # Chương trình thuộc root: dịch vụ bị chiếm cũng không tự sửa được mã của mình.
-rm -rf "$APP/src.moi"
-cp -r "$SRC/src" "$APP/src.moi"
-install -m 0644 "$SRC/package.json" "$SRC/package-lock.json" "$SRC/LICENSE" "$APP/"
-( cd "$APP" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund )
-# Thử bản mới với danh sách nhân viên và vai trò đang dùng TRƯỚC khi thay. Không đọc được thì dừng, bản cũ vẫn chạy.
+MOI="$APP.moi"; CU="$APP.cu"
+rm -rf "$MOI"
+install -d -m 0755 -o root -g root "$MOI"
+cp -r "$SRC/src" "$MOI/src"
+install -m 0644 "$SRC/package.json" "$SRC/package-lock.json" "$SRC/LICENSE" "$MOI/"
+( cd "$MOI" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund ) || die "Không tải được thư viện. Kiểm tra kết nối mạng rồi chạy lại; bản đang chạy (nếu có) không bị ảnh hưởng."
+chown -R root:root "$MOI" && chmod -R u=rwX,go=rX "$MOI"
 if [ -f "$ETC/misa.env" ] && [ -f "$DATA/nhan-vien.json" ]; then
-  chmod -R u=rwX,go=rX "$APP/src.moi"
-  ( cd / && runuser -u "$USR" -- env MISA_ENV_FILE="$ETC/misa.env" /usr/bin/node "$APP/src.moi/admin.js" vai-tro >/dev/null ) \
-    || die "Bản mới không đọc được danh sách nhân viên hoặc vai trò hiện có (lý do ở dòng trên). Chưa thay bản đang chạy."
+  ( cd / && runuser -u "$USR" -- env MISA_ENV_FILE="$ETC/misa.env" /usr/bin/node "$MOI/src/admin.js" vai-tro >/dev/null ) \
+    || die "Bản mới không đọc được danh sách nhân viên hoặc vai trò hiện có (lý do ở dòng trên). Bản đang chạy không bị thay."
 fi
-if [ -d "$APP/src" ]; then rm -rf "$APP/src.cu"; mv "$APP/src" "$APP/src.cu"; fi
-mv "$APP/src.moi" "$APP/src"
-chown -R root:root "$APP" && chmod -R u=rwX,go=rX "$APP"
+if [ -d "$APP" ]; then
+  # Chỉ giữ làm bản lùi khi bản đang chạy còn tốt; bản hỏng không được đè lên bản lùi tốt.
+  if curl -fsS -m 5 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then rm -rf "$CU"; mv "$APP" "$CU"; else rm -rf "$APP.hong"; mv "$APP" "$APP.hong"; fi
+fi
+mv "$MOI" "$APP"
 
 say "4/7 Tạo tệp cấu hình"
 if [ ! -f "$ETC/misa.env" ]; then
@@ -95,7 +101,7 @@ cat > /usr/local/bin/misa-quan-ly <<SH
 #!/bin/sh
 # Lệnh quản lý chạy bằng tài khoản của dịch vụ, để tệp dữ liệu luôn đúng chủ.
 [ "\$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo: sudo misa-quan-ly ..." >&2; exit 1; }
-cd / && exec runuser -u $USR -- env MISA_ENV_FILE=$ETC/misa.env /usr/bin/node $APP/src/admin.js "\$@"
+cd / && exec runuser -u $USR -- env MISA_ENV_FILE=$ETC/misa.env MISA_NGUOI_LAM="\${SUDO_USER:-root}" /usr/bin/node $APP/src/admin.js "\$@"
 SH
 chmod 0755 /usr/local/bin/misa-quan-ly
 install -m 0755 "$SRC/trien-khai/kiem-tra-vps.sh" /usr/local/bin/misa-kiem-tra-vps
@@ -224,12 +230,13 @@ fi
 
 say "7/7 Khởi động dịch vụ"
 systemctl daemon-reload
-systemctl enable misa-mcp >/dev/null 2>&1
-systemctl enable --now misa-mcp-khoi-dong-lai.timer >/dev/null 2>&1
+systemctl enable -q misa-mcp
+systemctl enable -q --now misa-mcp-khoi-dong-lai.timer
 systemctl restart misa-mcp
-systemctl enable caddy >/dev/null 2>&1; systemctl restart caddy
-sleep 3
-systemctl is-active --quiet misa-mcp || { journalctl -u misa-mcp -n 20 --no-pager; [ -d "$APP/src.cu" ] && echo "Quay về bản trước: sudo mv $APP/src $APP/src.hong && sudo mv $APP/src.cu $APP/src && sudo systemctl restart misa-mcp"; die "Dịch vụ không khởi động được, xem thông báo ở trên."; }
+systemctl enable -q caddy; systemctl restart caddy
+CHAY=0
+for _ in $(seq 20); do curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { CHAY=1; break; }; sleep 1; done
+[ "$CHAY" = 1 ] || { journalctl -u misa-mcp -n 20 --no-pager; [ -d "$CU" ] && echo "Quay về bản trước: sudo mv $APP $APP.loi && sudo mv $CU $APP && sudo systemctl restart misa-mcp"; die "Dịch vụ không khởi động được, xem thông báo ở trên."; }
 
 cat <<DONE
 

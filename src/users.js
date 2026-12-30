@@ -190,7 +190,8 @@ export class UserStore {
       const n = d.nhan_vien.reduce((a, u) => Math.max(a, Number(/^nv(\d+)$/.exec(u.id)?.[1] || 0)), 0) + 1;
       const id = `nv${String(n).padStart(3, "0")}`;
       const code = UserStore.newCode(id);
-      d.nhan_vien.push({ id, ten, vai_tro, ma_bam: sha256(code), het_han, khoa: false, phien_ban: 1, tao_luc: new Date().toISOString() });
+      d.nhan_vien.push({ id, ten, vai_tro, ma_bam: sha256(code), het_han, khoa: false, phien_ban: crypto.randomInt(1, 2 ** 40), // ngau nhien: khoi phuc tep cu roi cap lai cung ma so thi phien cua nguoi cu khong khop
+         tao_luc: new Date().toISOString() });
       return { id, code };
     }));
   }

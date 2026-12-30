@@ -63,6 +63,37 @@ test("ma cong ty, ma so thue tu dien; ma so thue cua phap nhan khac bi chan", as
   assert.equal((await k.call("misa_call_endpoint", { id: "MEINVOICE:25", body: [{}], headers: { TaxCode: "0999999999" } })).denied, true);
   await k.close();
 });
+test("Xu ly hoa don: khong dien tay don vi khac; vai tro an gia khong tai duoc tep hoa don", async () => {
+  const k = await join("ke-toan-vien"), n = S.stub.hits.length;
+  for (const a of [
+    ["misa_read_endpoint", { id: "MEINVOICEBOT:6", path_params: { SubscribersId: "S", OrganizationId: "O" } }],
+    ["misa_read_endpoint", { id: "MEINVOICEBOT:6", path_params: { OrganizationId: "O" } }],
+    ["misa_read_endpoint", { id: "MEINVOICEBOT:3", path_params: { CompanyTaxCode: "0999999999" } }],
+    ["misa_read_endpoint", { id: "MEINVOICEBOT:9", path_params: { subscribersID: "S", organizationsID: "O", invoiceID: "1" } }],
+    ["misa_call", { product: "MEINVOICEBOT", method: "GET", path: "/meinvoicebot/v1/S/O/supplier" }],
+    ["misa_call", { product: "MEINVOICEBOT", method: "GET", path: "/meinvoicebot/v1/{SubscribersId}/O/supplier" }],
+    ["misa_call_endpoint", { id: "MEINVOICEBOT:12", path_params: { SubscribersId: "S", OrganizationId: "O" }, body: {} }],
+  ]) assert.equal((await k.call(...a)).denied, true, JSON.stringify(a));
+  assert.equal((await k.call("misa_read_endpoint", { id: "MEINVOICEBOT:6" })).denied, undefined);
+  const t = await join("thu-kho");
+  S.store.grant(t.id, { hanh_dong: "xem", nghiep_vu: "hoa_don_dau_vao", het_han: soon() });
+  assert.equal((await t.call("misa_read_endpoint", { id: "MEINVOICEBOT:14", path_params: { Key: "K" } })).denied, true);
+  assert.equal((await t.call("misa_read_endpoint", { id: "MEINVOICEBOT:6" })).denied, undefined);
+  assert.ok(S.stub.hits.length >= n); await k.close(); await t.close();
+});
+test("moi nguoi toi da 5 hop xac nhan dang cho; tra loi xong thi gui tiep duoc; nguoi khac khong anh huong", async () => {
+  let free; const gate = new Promise((ok) => { free = ok; });
+  const a = await join("thu-kho", { elicit: async () => { await gate; return { action: "decline" }; } });
+  const b = await join("thu-kho", { elicit: async () => ({ action: "decline" }) });
+  const send = (c, i) => c.call("misa_call_endpoint", { id: "AMISKT:40", body: phieu(7, { refno: `W-${c.id}-${i}` }) });
+  const first = Array.from({ length: 5 }, (_, i) => send(a, i));
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.match((await send(a, 9)).error, /chờ người dùng xác nhận/);
+  assert.equal((await send(b, 1)).declined, true);
+  free(); for (const r of await Promise.all(first)) assert.equal(r.declined, true);
+  assert.equal((await send(a, 10)).declined, true);
+  await a.close(); await b.close();
+});
 test("cong cu doc rieng khong goi duoc API ghi; cong cu co nhan doc, ghi", async () => {
   const k = await join("ke-toan-truong");
   assert.match((await k.call("misa_read_endpoint", { id: "AMISKT:40", body: phieu(8) })).error, /API ghi/);

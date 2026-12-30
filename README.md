@@ -25,6 +25,7 @@ Danh mục đầy đủ nằm trong `src/catalog.json`, gồm mô tả, tham s�
 | `misa_status` | Kiểm tra sản phẩm nào đã cấu hình đủ, chế độ ghi đang bật hay tắt |
 | `misa_list_endpoints` | Tìm API theo từ khóa tiếng Việt (có dấu hoặc không dấu) và theo sản phẩm |
 | `misa_describe_endpoint` | Xem chi tiết tham số, body mẫu của một API |
+| `misa_read_endpoint` | Gọi một API loại đọc theo mã; không ghi được dữ liệu |
 | `misa_call_endpoint` | Gọi một API theo mã (ví dụ `AMISKT:14`), tự xác thực |
 | `misa_call` | Gọi API theo đường dẫn, dùng khi MISA bổ sung API mới |
 | `amiskt_get_dictionary` | Đọc nhanh danh mục AMIS Kế toán |
@@ -47,7 +48,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
 - **Không lưu token xuống đĩa.** Token chỉ nằm trong bộ nhớ, được lấy lại khi hết hạn hoặc bị từ chối; nhiều lệnh đồng thời chỉ đăng nhập một lần. Có giới hạn tốc độ phía máy khách cho các API MISA giới hạn 10 lần/phút; khi phải chờ quá 5 giây, MCP trả thông báo "thử lại sau N giây" thay vì treo.
-- **Kiểm thử tự động.** `npm test` chạy 493 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
+- **Kiểm thử tự động.** `npm test` chạy 501 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
 - **Khuyến nghị:** vận hành thử trên dữ liệu kiểm thử hoặc tài khoản dùng thử trước khi kết nối dữ liệu chính thức.
 
 ## 4. Yêu cầu
