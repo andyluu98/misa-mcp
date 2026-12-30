@@ -1,6 +1,6 @@
 // Kiem tra truoc khi ghi AMIS Ke toan (POST /amiskt/v1/save va /amiskt/v1/save_dictionary).
-// Ly do: API ghi chay bat dong bo, tra "Success: true" (vao hang doi) ngay ca khi ban ghi sai, roi AMIS
-// am tham bo ban ghi; loi that chi gui ve callback. Module nay bat truoc nhung loi nhin thay duoc tu tai lieu.
+// Ly do: API ghi chay bat dong bo, tra "Success: true" (da nhan) ngay ca khi ban ghi sai; danh muc sai thi AMIS
+// am tham bo ban ghi, chung tu thi nam o man hinh de nghi. Loi that chi gui ve callback. Module nay bat truoc nhung loi nhin thay duoc tu tai lieu.
 //
 // Nguon luat: src/amiskt-schema.json, sinh boi scripts/build-amiskt-schema.py tu AMISKT.json (tai lieu MISA):
 //   - Header:  bang "Cau truc voucher - <ten> (<ma>)"         -> schema.vouchers[<ma>].header
@@ -26,6 +26,11 @@ const TOL = 1; // sai so 1 VND khi doi chieu tong
 
 // voucher_type -> ma bang trong schema (sa_voucher...)
 const TYPE_TO_KEY = new Map(Object.entries(SCHEMA.vouchers).map(([k, v]) => [String(v.voucher_type), k])); // Map: khong dinh khoa prototype ("constructor"...)
+// Mot loai chung tu: ten goi va tai lieu co truong main_quantity o dong chi tiet hay khong. Loai la -> null.
+export function voucherSpec(voucher_type) {
+  const v = SCHEMA.vouchers[TYPE_TO_KEY.get(String(voucher_type ?? "").trim())];
+  return v ? { title: v.title.replace(/\s*\(.*$/, ""), mainQuantity: v.detail.some((f) => f.name === "main_quantity") } : null;
+}
 // Cap "id | ma/ten": tai lieu ghi "co the chi dung code cung mapping duoc" -> co mot trong hai la du.
 const ID_PAIRS = {
   inventory_item_id: ["inventory_item_code", "inventory_item_name"],
@@ -106,7 +111,7 @@ function checkVoucher(v, i, out, dupRefno) {
   const hdrFields = S.header.filter((f) => !f.type?.startsWith("List<"));
 
   // branch_id: AMIS bo qua am tham ban ghi thieu (kiem thu 12/2026); tai lieu cung danh dau x o header.
-  if (empty(v.branch_id)) out.errors.push(`${L}: thiếu branch_id. AMIS sẽ bỏ qua chứng từ mà không báo lỗi (lấy bằng get_dictionary data_type = 6).`);
+  if (empty(v.branch_id)) out.errors.push(`${L}: thiếu branch_id. AMIS có thể bỏ qua chứng từ mà không báo lỗi (lấy bằng get_dictionary data_type = 6).`);
   checkObject(v, hdrFields.filter((f) => f.name !== "branch_id"), L, out);
 
   // org_refno trung trong cung lo: AMIS xem la mot de nghi (UNCERTAIN -> canh bao)

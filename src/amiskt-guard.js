@@ -1,10 +1,13 @@
 // Lop bao ve cho lenh ghi AMIS Ke toan (rut ra tu van hanh thu tren du lieu dung thu, 12/2026):
 // 1. AMIS bo qua KHONG BAO LOI cac ban ghi thieu branch_id: API van tra "da ghi nhan vao hang doi".
 //    -> Tu dien branch_id (va org_company_code) neu thieu.
-// 2. "Success: true" chi co nghia la MISA da nhan vao hang doi, khong co nghia du lieu da vao so.
-//    -> Voi danh muc: tu doc lai de xac nhan. Voi chung tu: khong co API doc lai, phai kiem tra
-//       qua callback (webhook da duoc MISA duyet) hoac tren giao dien AMIS.
+// 2. "Success: true" chi co nghia la MISA da nhan, khong co nghia du lieu da vao so.
+//    -> Voi danh muc: tu doc lai de xac nhan. Voi chung tu: MISA dua vao man hinh "De nghi lap chung tu ke toan",
+//       ke toan phai lap chung tu va ghi so (voucherReceipt). Khong co API doc lai.
+// 3. Dong hang hoa thieu main_quantity: ghi so duoc nhung so luong ton khong doi -> amiskt-units.js.
 import { env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
+import { voucherSpec } from "./amiskt-validate.js";
+import { fillMainQuantity } from "./amiskt-units.js";
 
 // Duong dan duoc chuan hoa (bo dau / cuoi, khong phan biet hoa thuong) truoc khi so khop.
 const SAVE_DICT = /^\/amiskt\/v1\/save_dictionary\/*$/i;
@@ -49,7 +52,7 @@ async function guessBranch(readDict) {
   return null;
 }
 
-// Tra ve { body, notes }: body da dien branch_id, org_company_code neu thieu.
+// Tra ve { body, notes }: body da dien branch_id, org_company_code neu thieu; chung tu thi dien them so luong theo don vi chinh.
 //  - Danh muc: thieu branch_id thi doan (cho phep), ghi ro branch nao trong notes.
 //  - Chung tu: KHONG doan. Phai co AMISKT_BRANCH_ID / ASP_BRANCH_ID hoac branch_id trong tung chung tu, neu khong thi tu choi (nem loi).
 export async function prepareBody(pathname, body, readDict) {
@@ -85,8 +88,50 @@ export async function prepareBody(pathname, body, readDict) {
       throw new Error(`${missing} chứng từ thiếu branch_id. Với chứng từ, MCP KHÔNG tự đoán chi nhánh (đoán sai sẽ ghi nhầm hoặc bị bỏ qua không báo lỗi). Đặt ${P}_BRANCH_ID trong cấu hình MCP, hoặc điền branch_id vào từng chứng từ.`);
     }
   }
+  if (!isDict) {
+    // Quy doi dung dau: nguoi duyet can thay truoc cac ghi chu ky thuat.
+    notes.unshift(...(await fillMainQuantity(b, readDict)));
+    if (Array.isArray(items) && items.some((x) => [true, "true"].includes(x?.is_posted_finance))) notes.push("is_posted_finance = true không làm chứng từ tự ghi sổ: MISA vẫn để ở dạng đề nghị, kế toán phải lập chứng từ và ghi sổ trên AMIS.");
+  }
   return { body: b, notes };
 }
+
+// ---- Chung tu da gui nam o dau ----
+// Do tren AMIS Ke toan that 30/12/2026. Loai 7: da lap va ghi so tu man hinh de nghi. Loai 13: da thay trong man hinh de nghi, chua lap thu.
+const MEASURED = { 7: "Kho > Nhập kho", 13: "Bán hàng > Bán hàng (đã thấy đề nghị ở màn hình này; bước lập và ghi sổ tương tự phiếu nhập kho)" };
+const SCREEN = '"Sinh chứng từ từ đề nghị lập CT kế toán"';
+// { rows: [cau chi duong theo tung loai], all: moi loai deu da do }
+function voucherPlaces(pathname, body) {
+  const types = [...new Set((Array.isArray(body?.voucher) ? body.voucher : []).map((v) => String(v?.voucher_type ?? "").trim()))].slice(0, 10);
+  const asp = isAsp(pathname);
+  const measured = (t) => !asp && Object.hasOwn(MEASURED, t);
+  const rows = types.map((t) => {
+    const ten = voucherSpec(t)?.title || (t ? `Loại chứng từ ${t.replace(/[^\w-]/g, "").slice(0, 10)}` : "Chứng từ");
+    return measured(t) ? `${ten}: ${MEASURED[t]}` : `${ten}: danh sách chứng từ này trong phân hệ tương ứng (tương tự phiếu nhập kho, chưa kiểm chứng trên MISA thật)`;
+  });
+  return { rows, all: types.length > 0 && types.every(measured) };
+}
+// Cau tra loi sau khi MISA nhan chung tu: noi dung su that, kem viec ke toan phai lam.
+export function voucherReceipt(pathname, body) {
+  const { rows, all } = voucherPlaces(pathname, body);
+  const app = isAsp(pathname) ? "MISA ASP" : "AMIS Kế toán";
+  return {
+    verified: "khong_tu_kiem_duoc",
+    trang_thai: "da_nhan_de_nghi_chua_vao_so",
+    note: `MISA đã nhận chứng từ dưới dạng ĐỀ NGHỊ lập chứng từ kế toán. Chứng từ CHƯA vào sổ, tồn kho và công nợ CHƯA thay đổi cho tới khi kế toán lập chứng từ và ghi sổ trên ${app}.${all ? "" : ` Các bước dưới đây đã kiểm chứng với phiếu nhập kho trên AMIS Kế toán; ${isAsp(pathname) ? "MISA ASP" : "loại chứng từ ghi \"tương tự\""} chưa kiểm chứng, tên màn hình có thể khác.`}`,
+    viec_ke_toan_can_lam: [
+      `Mở ${app}, vào danh sách chứng từ. ${rows.join("; ")}.`,
+      `Bấm nút ba chấm cạnh nút Thêm, chọn ${SCREEN}.`,
+      'Chọn khoảng ngày có chứng từ, bấm "Lấy dữ liệu".',
+      'Chọn đúng đề nghị, bấm "Lập CT kế toán". Chứng từ được tạo ở trạng thái chưa ghi sổ, kể cả khi đã gửi is_posted_finance = true.',
+      'Mở chứng từ vừa lập, kiểm tra số lượng, số tiền rồi bấm "Ghi sổ". Sau bước này tồn kho, công nợ mới thay đổi.',
+    ],
+    khong_gui_lai: "KHÔNG gửi lại chứng từ này khi chưa thấy trong danh sách chứng từ: gửi lại sẽ tạo hai đề nghị trùng nhau. Tìm trong màn hình đề nghị trước.",
+    callback: "amiskt_callback_results trả rỗng không có nghĩa là hỏng: kết quả này vẫn rỗng cả khi chứng từ đã được lập xong.",
+  };
+}
+// Lenh ghi chung tu khong ro ket qua (loi mang): chi cho tim truoc khi nghi toi gui lai.
+export const whereToLook = (pathname, body) => (SAVE_VOUCHER.test(pathname) ? ` Tìm trong màn hình ${SCREEN} (nút ba chấm cạnh nút Thêm ở danh sách chứng từ). ${voucherPlaces(pathname, body).rows.join("; ")}.` : "");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_VERIFY_MS = 30000; // tong thoi gian cho toi da
@@ -176,18 +221,13 @@ export async function snapshotBefore(pathname, body, readDict) {
   return { present: wants.map((w) => rows[w.dt].some((r) => rowMatches(r, w))) };
 }
 
-// Sau khi ghi thanh cong (vao hang doi): xac nhan du lieu that su vao AMIS.
+// Sau khi MISA nhan lenh ghi: danh muc thi doc lai de xac nhan; chung tu thi noi ro moi la de nghi (voucherReceipt).
 // Lich doc: cac moc som (earlyMs), roi dung lich co ban: waitMs, sau do cu waitMs mot lan, du `tries` lan.
 // Lan doc som chi de xac nhan SOM HON: loi, do dang hay chua thay deu khong ket luan gi, va khong lan sang moc waitMs,
 // nen tong thoi gian kien nhan khong ngan hon khi khong co moc som.
 // `before` (tu snapshotBefore): chi dem ban ghi KHONG co san truoc khi ghi. before === undefined: coi nhu rong (kiem thu).
 export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs = 5000, before, maxMs = MAX_VERIFY_MS, earlyMs = EARLY_CHECKS_MS } = {}) {
-  if (SAVE_VOUCHER.test(pathname)) {
-    return {
-      verified: "khong_tu_kiem_duoc",
-      note: "AMIS Kế toán / MISA ASP không có API đọc lại chứng từ. \"Success\" chỉ có nghĩa là đã vào hàng đợi. Kiểm tra kết quả qua callback (webhook đã được MISA duyệt, xem amiskt_callback_results) hoặc trên giao diện AMIS trước khi coi là xong.",
-    };
-  }
+  if (SAVE_VOUCHER.test(pathname)) return voucherReceipt(pathname, body);
   const { wants, skipped } = buildWants(body);
   const sk = skipped.length ? skipped : undefined;
   if (!wants.length) return { verified: "khong_tu_kiem_duoc", note: "Loại danh mục này chưa có cách đọc lại tự động; kiểm tra trên AMIS.", skipped_dictionary_types: skipped };
@@ -245,8 +285,8 @@ export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs 
         found: found.size,
         expected: todo.length,
         note: timedOut
-          ? `chưa kiểm xong trong thời gian cho phép (thấy ${found.size}/${todo.length} bản ghi mới${extra}); kiểm tra trên AMIS hoặc xem amiskt_callback_results.`
-          : `Sau ${Math.round(waited / 1000)} giây mới thấy ${found.size}/${todo.length} bản ghi mới${extra}. AMIS có thể đã bỏ qua bản ghi lỗi mà không báo; xem amiskt_callback_results hoặc callback.`,
+          ? `chưa kiểm xong trong thời gian cho phép (thấy ${found.size}/${todo.length} bản ghi mới${extra}); kiểm tra trên AMIS.`
+          : `Sau ${Math.round(waited / 1000)} giây mới thấy ${found.size}/${todo.length} bản ghi mới${extra}. AMIS có thể đã bỏ qua bản ghi lỗi mà không báo; kiểm tra trên AMIS (amiskt_callback_results có thể trả rỗng cả khi có lỗi).`,
         skipped_dictionary_types: sk,
       };
 }

@@ -15,7 +15,9 @@ const SAVE = "/amiskt/v1/save";
 const DICT = { dictionary: [{ dictionary_type: 2, inventory_item_code: "R3-EL1" }] };
 
 let stub;
-before(async () => { stub = await startStub(); });
+// Danh muc hang hoa: lop bao ve tra don vi chinh truoc khi gui chung tu.
+const ITEMS = [1, 2, 3].map((i) => ({ inventory_item_id: `it-${i}`, inventory_item_code: `R3-SP${i}`, inventory_item_type: 0, unit_id: "bb7cc812-c271-4a7a-bb01-169a9ffad5a0", unit_name: "Cái", unit_list: JSON.stringify([{ unit_id: "cc7cc812-c271-4a7a-bb01-169a9ffad5a0", unit_name: "Thùng", exchange_rate_operator: "*", convert_rate: 12.0 }]) }));
+before(async () => { stub = await startStub(); stub.reply = (url, b) => (/get_dictionary$/.test(url) && JSON.parse(b).data_type === 2 ? { Success: true, Data: ITEMS } : undefined); });
 after(async () => { await stub?.close(); });
 
 // handler(req) -> ket qua elicitation (hoac nem loi / treo). Tra ve danh sach thong diep da hoi.
@@ -182,6 +184,13 @@ test("tom tat: 7 chung tu -> noi dung 3 dau + '... va 4 ban ghi nua' + tong cong
   assert.match(msg, /Số bản ghi "voucher": 7/);
   assert.match(msg, /và 4 bản ghi nữa/);
   assert.match(msg, /total_amount=7700/);
+});
+
+test("tom tat: hien quy doi ra don vi chinh cho nguoi duyet", async () => {
+  const b = voucher3();
+  b.voucher[0].detail[2].unit_name = "Thùng";
+  const msg = await summaryOf({ product: "AMISKT", method: "POST", path: SAVE, body: b });
+  assert.match(msg, /^Quy đổi #1 › dòng 3 \(R3-SP3\): 5 Thùng = 60 Cái$/m);
 });
 
 test("tom tat: kiem tra tai lieu co loi -> hien CANH BAO cho nguoi dung", async () => {

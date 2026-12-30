@@ -22,8 +22,8 @@ async function blocked(c, tool, args, re) {
   assert.ok(!JSON.stringify(r).includes(C.ma), "thong bao loi khong duoc neu kho ngoai pham vi");
   assert.equal(S.stub.hits.length, n, "khong duoc gui gi ra MISA");
 }
-const line = (k, x = {}) => ({ inventory_item_code: "VT1", quantity: 1, stock_code: k.ma, ...x });
-const move = (a, b, x = {}) => ({ inventory_item_code: "VT1", quantity: 1, from_stock_code: a.ma, to_stock_code: b.ma, ...x });
+const line = (k, x = {}) => ({ inventory_item_code: "VT1", quantity: 1, unit_name: "Kg", stock_code: k.ma, ...x });
+const move = (a, b, x = {}) => ({ inventory_item_code: "VT1", quantity: 1, unit_name: "Kg", from_stock_code: a.ma, to_stock_code: b.ma, ...x });
 const phieu = (voucher_type, detail, x = {}) => ({ voucher: [{ voucher_type, org_refid: "1", branch_id: BRANCH, detail, ...x }] });
 const note = (x = {}) => ({ sort_order: 9, is_description: true, description: "ghi chú", value: "ghi chú", ...x });
 const save = (body, more) => ["misa_call_endpoint", { id: "AMISKT:40", body, ...more }];

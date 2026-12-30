@@ -10,7 +10,8 @@ import { z } from "zod";
 import { PRODUCTS, configured, allowWrite, env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
 import { request, deepUnwrap, mask } from "./http.js";
 import * as auth from "./auth.js";
-import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore } from "./amiskt-guard.js";
+import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore, whereToLook } from "./amiskt-guard.js";
+import { isConversion } from "./amiskt-units.js";
 import { validateAmisktWrite } from "./amiskt-validate.js";
 import { PermissionError, hidePrices, hideSalary } from "./permissions.js";
 import { summarizeWrite } from "./audit.js";
@@ -31,7 +32,7 @@ function amisktValidation(pathname, body) {
   try {
     const r = validateAmisktWrite(pathname, body);
     if (r.ok && !r.warnings.length) return { ok: true };
-    return { ...r, note: "Theo tài liệu MISA, AMIS bỏ qua bản ghi thiếu trường bắt buộc mà KHÔNG báo lỗi. Sửa các mục errors trước khi gửi." };
+    return { ...r, note: "AMIS có thể bỏ qua bản ghi thiếu trường bắt buộc hoặc lập sai chứng từ mà KHÔNG báo lỗi. Sửa các mục errors trước khi gửi." };
   } catch (e) {
     return { error: `Không kiểm tra được: ${e.message}` };
   }
@@ -406,9 +407,9 @@ function text(obj) {
 }
 
 // Doc danh muc AMIS Ke toan (dung cho lop bao ve ghi). Doc trang: skip/take.
-async function amisktReadDict(data_type, take = 200, skip = 0) {
+async function amisktReadDict(data_type, take = 200, skip = 0, product = "AMISKT") {
   // Lenh doc noi bo cua lop bao ve ghi (tim chi nhanh, doi chieu sau khi ghi): khong tinh vao quyen cua nhan vien.
-  const r = await callMisa({ product: "AMISKT", method: "POST", path: "/amiskt/v1/get_dictionary", body: { data_type, skip, take, last_sync_time: null, branch_id: null } }, { internal: true });
+  const r = await callMisa({ product, method: "POST", path: `/${product.toLowerCase()}/v1/get_dictionary`, body: { data_type, skip, take, last_sync_time: null, branch_id: null } }, { internal: true });
   // "Khong doc duoc" khac voi "danh muc trong": tra [] khi loi se lam lop bao ve tuong ban ghi chua co san
   // roi bao nham "da ghi thanh cong". Loi thi nem ra de noi goi khong ket luan.
   const { Success: ok, Data: d } = r.response && typeof r.response === "object" ? r.response : {};
@@ -419,6 +420,8 @@ async function amisktReadDict(data_type, take = 200, skip = 0) {
   const msg = r.response?.ErrorMessage || r.response?.Message || (typeof d === "string" ? d : "");
   throw new Error(`Không đọc được danh mục AMIS (data_type ${data_type}, HTTP ${r.http_status})${msg ? ": " + clean(msg, 200) : ""}`);
 }
+
+const aspReadDict = (data_type, take, skip) => amisktReadDict(data_type, take, skip, "ASP");
 
 // ---- Xac nhan bang nguoi that qua MCP elicitation (neu client ho tro) ----
 const canElicit = () => !!srv().server.getClientCapabilities()?.elicitation;
@@ -525,6 +528,8 @@ function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes
     arr.slice(0, 3).forEach((it, i) => detail.push(describeItem(it, i)));
     if (arr.length > 3) detail.push(`  ... và ${arr.length - 3} bản ghi nữa`);
   }
+  detail.push(...(notes || []).filter(isConversion).map((n) => clean(n, 150)));
+  notes = notes?.filter((n) => !isConversion(n));
   if (notes?.length) detail.push("Ghi chú: " + notes.slice(0, 5).map((n) => clean(n, 100)).join(" | "));
   const out = mask([...head, ...warn, ...money, ...detail].join("\n"));
   if (out.length > MAX_SUMMARY) throw new Error(SPLIT_MSG);
@@ -594,7 +599,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     }
     if (guarded && Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON { org_company_code, voucher|dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
     if (narrowed?.refs) { own = ownRefs(who().id, code, body); body = own.body; }
-    if (guarded) ({ body, notes } = await prepareBody(guardPath, body, amisktReadDict));
+    if (guarded) ({ body, notes } = await prepareBody(guardPath, body, code === "ASP" ? aspReadDict : amisktReadDict));
     if (own) notes.push("Mã gốc chứng từ (org_refid) do hệ thống tự đặt; refid, ref_detail_id do người gọi ghi đã được bỏ.");
     const now = guarded ? permission(true) : null; // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
     if (now) await checkStocks(code, now.kho);
@@ -685,7 +690,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   if (own) out.org_refid = body.voucher.map((v) => v.org_refid);
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
-    out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng.";
+    out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng." + (guarded ? whereToLook(guardPath, body) : "");
     return out;
   }
   if (guarded) {
@@ -722,7 +727,7 @@ const Query = z.record(Scalar).optional().describe("Tham số truy vấn (?a=b):
 const Body = z.union([z.array(z.any()), z.record(z.any()), z.string()]).optional().describe("Body JSON (object/mảng, hoặc chuỗi JSON hợp lệ)");
 const Headers = z.record(z.string()).optional().describe("Header bổ sung nếu API yêu cầu (ví dụ TaxCode). Không được đặt Authorization, ClientID, X-MISA-AccessToken, Host, Cookie");
 const HeadersChecked = Headers.superRefine((h, ctx) => { try { checkHeaders(h); } catch (e) { ctx.addIssue({ code: "custom", message: e.message }); } });
-const WRITE_FLOW = "Lệnh ghi cần MISA_ALLOW_WRITE=1. Nếu client hỗ trợ elicitation, MCP tự hỏi người dùng và chỉ ghi khi họ bấm đồng ý. Nếu không: 2 bước: (1) gọi không có confirm_token => nhận bản xem trước + confirm_code; BẮT BUỘC cho người dùng xem và chờ họ đồng ý rõ ràng trong chat, (2) gọi lại đúng nội dung đó kèm confirm_token = confirm_code vừa nhận (dùng 1 lần, 10 phút). Nếu kết quả có outcome=UNKNOWN thì KHÔNG gọi lại, kiểm tra trên MISA.";
+const WRITE_FLOW = "Lệnh ghi cần MISA_ALLOW_WRITE=1. Nếu client hỗ trợ elicitation, MCP tự hỏi người dùng và chỉ ghi khi họ bấm đồng ý. Nếu không: 2 bước: (1) gọi không có confirm_token => nhận bản xem trước + confirm_code; BẮT BUỘC cho người dùng xem và chờ họ đồng ý rõ ràng trong chat, (2) gọi lại đúng nội dung đó kèm confirm_token = confirm_code vừa nhận (dùng 1 lần, 10 phút). Nếu kết quả có outcome=UNKNOWN thì KHÔNG gọi lại, kiểm tra trên MISA. Chứng từ gửi vào AMIS Kế toán (/save) chỉ thành ĐỀ NGHỊ, chưa vào sổ: đọc `verification` rồi báo người dùng việc kế toán cần làm, không nói là đã ghi sổ, không gửi lại.";
 const ConfirmToken = z.string().max(200).optional().describe("Token nhận được ở bước xem trước của lệnh ghi; chỉ gửi sau khi người dùng đồng ý");
 const Confirm = z.boolean().optional().describe("Tham số CŨ (legacy), bị BỎ QUA hoàn toàn, không có tác dụng gì. Chỉ confirm_token mới cho phép ghi");
 
@@ -839,7 +844,7 @@ server.tool("amiskt_get_dictionary", "AMIS Kế toán: đọc danh mục. data_t
 }));
 
 const DateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Định dạng YYYY-MM-DD");
-server.tool("amiskt_callback_results", "AMIS Kế toán: xem kết quả xử lý các lệnh ghi (bất đồng bộ), gồm lỗi nếu có. Lưu ý: thường trả rỗng nếu ứng dụng chưa có webhook (callback) được MISA duyệt; rỗng KHÔNG có nghĩa là ghi thành công.", {
+server.tool("amiskt_callback_results", "AMIS Kế toán: xem kết quả xử lý các lệnh ghi (bất đồng bộ), gồm lỗi nếu có. Lưu ý: thường trả rỗng, kể cả khi chứng từ đã được lập xong trên AMIS; rỗng KHÔNG có nghĩa là hỏng và cũng không có nghĩa là đã vào sổ. Chứng từ đã gửi nằm ở màn hình \"Sinh chứng từ từ đề nghị lập CT kế toán\" của AMIS; đừng gửi lại vì kết quả rỗng.", {
   from_date: DateStr.describe("YYYY-MM-DD"),
   to_date: DateStr.describe("YYYY-MM-DD"),
   skip: z.number().int().min(0).optional(),
