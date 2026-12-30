@@ -108,17 +108,20 @@ function share(total, weights, r0, caps) {
 
 // Do that 31/12/2026: tien hang 10.000, thue suat 10%, gui tien thue 600 (va hang 0 dong, thue 100): AMIS lap, ghi so, ghi cong no dung so da gui.
 const VAT_KEEP = "AMIS ghi sổ đúng số thuế đã gửi, không tính lại. Chỉ giữ khi hóa đơn ghi đúng số thuế này (giá tính thuế trừ giá đất, hàng biếu tặng, điều chỉnh thuế, tính trên chênh lệch); sai thì bỏ vat_amount_oc, vat_amount để hệ thống tự tính.";
-// Canh bao ve tien: tong dau phieu truoc, roi moi loai mot cau du co nhieu dong, de khong bi cat mat.
+// Canh bao ve tien: moi loai mot cau du co nhieu dong; lech nhieu nhat len truoc (bang nhau thi tong dau phieu truoc) de khong bi cat mat.
 function renderMoney(list) {
+  const rank = (x) => (x.off ? x.off : Infinity); // khong co so chenh (vi du ty gia hai quan): xep dau
   const groups = new Map();
   for (const x of list) { const k = `${x.label}|${x.at === x.label ? "" : "dong"}|${x.key}`; groups.set(k, [...(groups.get(k) || []), x]); }
   const one = (g) => {
     if (g.length === 1 || g[0].at === g[0].label) return g.map((x) => `${x.at}: ${x.msg}`).join(" ");
+    g.sort((a, b) => rank(b) - rank(a) || 0); // dong lech nhieu nhat lam vi du
     const no = g.map((x) => x.at.slice(x.label.length).replace(/^ › dòng /, "")), off = g.reduce((a, x) => a + x.off, 0);
     return `${g[0].label}: ${g[0].key} cần kiểm tra ở ${g.length} dòng (dòng ${no.slice(0, 8).join(", ")}${no.length > 8 ? "..." : ""})${off ? `, tổng chênh ${vn(round(off, 2))}` : ""}. Dòng ${no[0]}: ${g[0].msg}`;
   };
-  const all = [...groups.values()], top = (g) => (/^total_/.test(g[0].key) ? 0 : 1);
-  return [...all.filter((g) => !top(g)), ...all.filter(top)].map(one);
+  const top = (g) => (/^total_/.test(g[0].key) ? 0 : 1), most = (g) => Math.max(...g.map(rank));
+  const order = (a, b) => { const x = most(a), y = most(b); return x === y ? top(a) - top(b) : y - x; };
+  return [...groups.values()].sort(order).map(one);
 }
 // Cung mot cau o nhieu dong thi gop so dong.
 function mergeLines(warns) {
@@ -194,7 +197,7 @@ function checkOne(v, label, out) {
         if (pc) put(d, "discount_amount_oc", tien((oc * pc) / 100), "tiền chiết khấu");
         else if (Number(v.discount_type) === 2 && headRate && val(d.discount_amount)) put(d, "discount_amount_oc", tien((oc * headRate) / 100), "tiền chiết khấu"); // so quy doi da ghi se duoc doi chieu o duoi
         else if (val(d.discount_amount)) { if (rate === 1) put(d, "discount_amount_oc", num(d.discount_amount), "tiền chiết khấu"); else errors.push(`${at}: có discount_amount nhưng thiếu discount_amount_oc (tiền chiết khấu nguyên tệ).`); }
-      } else if (pc) cmp(d, "discount_amount_oc", (oc * pc) / 100, at, "discount_rate", { tol: unit + Math.abs(oc) * pctSlip(d.discount_rate) });
+      } else if (pc) cmp(d, "discount_amount_oc", (oc * pc) / 100, at, "discount_rate", { tol: unit + Math.abs(oc) * 5e-5, hard: unit + Math.abs(oc) * pctSlip(d.discount_rate), keep: "Tỷ lệ in trên hóa đơn đã làm tròn thì giữ." });
       const cut = val(d.discount_amount_oc);
       if (cut && (cut * oc < 0 || Math.abs(cut) > Math.abs(oc) + 1e-9)) errors.push(`${at}: tiền chiết khấu ${vn(cut)} trái dấu hoặc lớn hơn tiền hàng ${vn(oc)}.`);
     }
@@ -276,6 +279,7 @@ function checkOne(v, label, out) {
       const oc = val(d[parts[0]]), main = val(d[parts[1]]), both = [rate || 0, val(d.import_charge_exchange_rate) || rate || 0].map((x) => oc * x);
       // AMIS cong hai o nay lai (do 31/12/2026). Ban MCP truoc 31/12/2026 tu dien o quy doi tu o nguyen te, chep lai ban xem truoc do la tinh hai lan.
       if (oc > 0 && main > 0 && both.some((x) => Math.abs(main - x) <= x / 100 + 1)) errors.push(`${at}: phí trước hải quan ghi ở cả ${parts[0]} (${vn(oc)}) và ${parts[1]} (${vn(main)}), quy đổi gần bằng nhau. AMIS cộng hai ô lại nên phí và thuế sẽ tính hai lần. Có phải cùng một khoản không: đúng thì bỏ ${parts[1]} và import_charge_amount; là hai khoản khác nhau thì cộng lại, ghi chung vào ${parts[1]}.`);
+      else if (oc > 0 && main > 0) alarm(at, "phí trước hải quan ghi hai ô", `phí trước hải quan ghi ở cả ${parts[0]} (${vn(oc)}) và ${parts[1]} (${vn(main)}). AMIS cộng hai ô lại; cùng một khoản thì bỏ một ô.`);
       const all = round(val(d[parts[0]]) * (rate || 0)) + val(d[parts[1]]);
       if (blank(d.import_charge_amount)) { if (all) put(d, "import_charge_amount", all, "phí trước hải quan"); }
       else cmp(d, "import_charge_amount", all, at, "phí trước hải quan tính thuế; phí không chịu thuế nhập khẩu thì ghi ở freight_amount", { tol: slack, hard: Infinity, keep: "Hai khoản khác nhau thì giữ." });
@@ -292,13 +296,13 @@ function checkOne(v, label, out) {
     const gap = rate ? Math.abs(hq / rate - 1) : 0;
     if (gap > 0.5) errors.push(`${at}: tỷ giá hải quan (import_charge_exchange_rate) đang ghi ${vn(hq)}, lệch quá 50% so với tỷ giá hạch toán ${vn(rate)}. Thuế nhập khẩu, thuế GTGT sẽ sai theo. Sửa lại, hoặc bỏ trống để dùng tỷ giá hạch toán.`);
     else if (gap > 0.1) alarm(at, "import_charge_exchange_rate", `tỷ giá hải quan (import_charge_exchange_rate) đang ghi ${vn(hq)}, lệch ${vn(round(gap * 100, 1))}% so với tỷ giá hạch toán ${vn(rate)}. Thuế nhập khẩu, thuế GTGT đang tính theo tỷ giá hải quan này, kiểm tra lại với tờ khai.`);
-    const byThis = "Thuế nhập khẩu, thuế GTGT đang tính theo số này; chỉ giữ khi đúng tờ khai hải quan.", wide = (x) => ({ hard: Math.abs(x) / 5, keep: byThis });
+    const byThis = "Thuế nhập khẩu, thuế GTGT đang tính theo số này; chỉ giữ khi đúng tờ khai hải quan.", wide = (x, k) => ({ hard: num(d[k]) > x ? Infinity : Math.abs(x) / 5, keep: byThis }); // hai quan co the ap tri gia cao hon gia mua, hang mau 0 dong van chiu thue
     put(d, "fob_amount_oc", tien(netOc), "giá FOB");
     const fob = same && Math.abs(num(d.fob_amount_oc) - netOc) < 1e-9 ? net : round(num(d.fob_amount_oc) * hq);
-    cmp(d, "fob_amount_oc", netOc, at, "tiền hàng trừ chiết khấu", { tol: unit, ...wide(netOc) });
-    put(d, "fob_amount", fob, "giá FOB"); cmp(d, "fob_amount", fob, at, "giá FOB nguyên tệ và tỷ giá hải quan", { tol: slack, ...wide(fob) });
+    cmp(d, "fob_amount_oc", netOc, at, "tiền hàng trừ chiết khấu", { tol: unit, ...wide(netOc, "fob_amount_oc") });
+    put(d, "fob_amount", fob, "giá FOB"); cmp(d, "fob_amount", fob, at, "giá FOB nguyên tệ và tỷ giá hải quan", { tol: slack, ...wide(fob, "fob_amount") });
     const price0 = num(d.fob_amount) + round(val(d[`${early}_oc`]) * hq) + val(d[`${early}_main_currency`]);
-    put(d, "import_tax_rate_price", price0, "giá tính thuế nhập khẩu"); cmp(d, "import_tax_rate_price", price0, at, "giá FOB cộng phí trước hải quan", { tol: slack, ...wide(price0) });
+    put(d, "import_tax_rate_price", price0, "giá tính thuế nhập khẩu"); cmp(d, "import_tax_rate_price", price0, at, "giá FOB cộng phí trước hải quan", { tol: slack, ...wide(price0, "import_tax_rate_price") });
     const price = num(d.import_tax_rate_price);
     if (net >= 0) for (const k of ["import_tax_amount", "special_consume_tax_amount", "environmental_tax_amount", "import_tax_amount_oc", "special_consume_tax_amount_oc", "environmental_tax_amount_oc"]) if (val(d[k]) < 0) errors.push(`${at}: ${k} = ${vn(num(d[k]))}, thuế không được âm.`);
     for (const k of ["import_tax", "special_consume_tax", "environmental_tax"]) if (blank(d[`${k}_amount`]) && val(d[`${k}_amount_oc`]) && rate) put(d, `${k}_amount`, round(num(d[`${k}_amount_oc`]) * rate), "thuế nhập khẩu");
@@ -312,7 +316,7 @@ function checkOne(v, label, out) {
         const want = round((base() * pc) / 100);
         put(d, `${k}_amount`, want, "thuế nhập khẩu"); cmp(d, `${k}_amount`, want, at, `${k}_rate = ${vn(pc)}% trên giá tính thuế`, {
           hard: num(d[`${k}_amount`]) > want ? Math.max(10, want / 10, price - want) : Math.max(10, want / 10), // cao hon: co the co thue bo sung, thue tuyet doi
-          keep: "Chỉ giữ khi đúng tờ khai hải quan, ví dụ có thuế bổ sung, thuế tuyệt đối.", fix: `Thuế tuyệt đối thì giữ ${k}_amount, bỏ ${k}_rate.` });
+          keep: "Chỉ giữ khi đúng tờ khai hải quan, ví dụ có thuế bổ sung, thuế tuyệt đối.", fix: `Thuế tuyệt đối thì giữ ${k}_amount, bỏ ${k}_rate. Hải quan áp giá tính thuế khác thì ghi giá đó vào import_tax_rate_price.` });
       }
       if (rate && T.detail.has(`${k}_amount_oc`)) { const oc = val(d[`${k}_amount`]) / rate; if (base) put(d, `${k}_amount_oc`, tien(oc), "thuế nhập khẩu"); cmp(d, `${k}_amount_oc`, oc, at, `${k}_amount và tỷ giá`, { tol: unit }); }
       if (base && val(d[`${k}_amount`])) put(d, `${k}_account`, k === "import_tax" ? "3333" : "3332", "tài khoản thuế nhập khẩu");
@@ -360,7 +364,7 @@ function checkOne(v, label, out) {
     // Do that 31/12/2026: dong khuyen mai co thanh tien thi chung tu AMIS hien tong KHONG gom dong do, nhung cong no van tang du ca dong.
     const gift = own || val(d.vat_amount_oc) || val(d.vat_amount);
     if (yes(d.is_promotion) && trade && gift) {
-      const msg = `hàng khuyến mại (is_promotion) nhưng có ${own ? "thành tiền" : "tiền thuế"} ${vn(gift)}: AMIS không tính dòng này vào tổng thanh toán${trade.pay ? " nhưng vẫn ghi vào công nợ" : ""}. Hàng cho không thì ghi unit_price, amount_oc, amount, tiền thuế bằng 0; có thu tiền hoặc có thuế thì bỏ is_promotion.`;
+      const msg = `hàng khuyến mại (is_promotion) nhưng có ${own ? "thành tiền" : "tiền thuế"} ${vn(gift)}: AMIS không tính dòng này vào tổng thanh toán${trade.pay ? " nhưng vẫn ghi vào công nợ" : ""}. Hàng cho không thì ghi unit_price, amount_oc, amount, tiền thuế bằng 0; có thu tiền hoặc có thuế thì bỏ is_promotion, khi đó tiền thuế ghi vào công nợ khách hàng; công ty tự chịu thuế thì để kế toán hạch toán riêng.`;
       if (trade.pay) errors.push(`${at}: ${msg}`); else alarm(at, "is_promotion", msg);
     }
     if (["7", "10", "12", "13", "16", "17", "18"].includes(type) && coded && q && !own && !yes(d.is_promotion)) free.push(i + 1);
@@ -410,10 +414,11 @@ function checkOne(v, label, out) {
           const from = `thuế suất ${show(vr === -3 ? d.other_vat_rate : d.vat_rate)}%`, goods = val(d.amount_oc) - val(d.discount_amount_oc), oc = val(d.vat_amount_oc), was = errors.length;
           cmp(d, "vat_amount", oc * rate, at, "vat_amount_oc và tỷ giá", { tol: rate === 1 ? 1 : slack * Math.max(1.2, real.length) });
           if (importing) {
-            const loose = (w, u) => ({ hard: Math.max(10 * u, Math.abs(w) / 10), keep: "Chỉ giữ khi đúng tờ khai hải quan." });
+            const loose = (w, u) => ({ hard: Math.max(10 * u, Math.abs(w) / 10), keep: "Chỉ giữ khi đúng tờ khai hải quan.", fix: "Hải quan áp giá tính thuế khác thì ghi giá đó vào import_tax_rate_price." });
             cmp(d, "vat_amount_oc", want, at, from, { tol: unit, ...loose(want, unit) });
             if (rate !== 1) cmp(d, "vat_amount", vnWant, at, from, { tol: slack, ...loose(vnWant, 1) });
           } else if (!r) cmp(d, "vat_amount_oc", 0, at, vr === 0 ? "thuế suất 0%" : "dòng không chịu thuế", { tol: 1e-9, fix: "Có thuế thì ghi đúng vat_rate." });
+          else if (goods && oc * goods < 0) errors.push(`${at}: vat_amount_oc đang ghi ${vn(oc)}, trái dấu với tiền hàng ${vn(goods)}. Sửa lại, hoặc bỏ vat_amount_oc, vat_amount để hệ thống tự tính.`);
           else if (goods && Math.abs(oc) > Math.abs(goods) + unit) errors.push(`${at}: vat_amount_oc đang ghi ${vn(oc)}, lớn hơn tiền hàng ${vn(goods)}. Sửa lại, hoặc bỏ vat_amount_oc, vat_amount để hệ thống tự tính.`);
           else {
             const keep = VAT_KEEP;

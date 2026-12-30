@@ -405,7 +405,7 @@ test("soat lan hai: tong quy doi ngoai te lech theo so dong va ty gia; chiet kha
   assert.match((await run(make(13, { ...USD, discount_type: 1, total_amount: 1300000 }, L))).notes, /total_amount .*chênh/);
   await no(make(16, { ...USD, total_discount_amount_oc: 2.47, total_discount_amount: 90000 }, L), /total_discount_amount đang ghi 90\.000/);
   const big = { ...R2, quantity: 1, unit_price: 1e7 };
-  assert.deepEqual(lech(await run(make(13, { discount_type: 1 }, { ...big, discount_rate: 33.3, discount_amount_oc: 3333333 }))), []);
+  assert.match(lech(await run(make(13, { discount_type: 1 }, { ...big, discount_rate: 33.3, discount_amount_oc: 3333333 }))).join(), /đã làm tròn thì giữ/); // cho qua, chi nhac
   await no(make(13, { discount_type: 1 }, { ...big, discount_rate: 33.3, discount_amount_oc: 3343333 }), /discount_amount_oc đang ghi/);
   for (const x of [10, 1000]) assert.deepEqual(lech(await run(make(13, { discount_type: 3, discount_rate_voucher: x, total_discount_amount_oc: 1000 }, R2))), []);
   await no(make(13, { discount_type: 3, discount_rate_voucher: 20, total_discount_amount_oc: 1000 }, R2), /không khớp tổng/);
@@ -428,4 +428,31 @@ test("soat lan hai: don gia in tron, dich vu khong so luong, gop canh bao nhieu 
   const n = (await run(make(18, { reftype: 318, total_amount: 1 }, Array.from({ length: 8 }, () => ({ ...NK, fob_amount: 9000, import_tax_amount: 890, vat_amount_oc: 980, vat_amount: 980 }))))).notes.split("\n").filter((l) => /CẢNH BÁO|mục khác/.test(l));
   assert.match(n[0], /total_amount .*đang ghi 1,/); assert.match(n[1], /fob_amount cần kiểm tra ở 8 dòng \(dòng 1, 2, 3, 4, 5, 6, 7, 8\), tổng chênh 8\.000\. Dòng 1: /); assert.ok(!n.some((l) => /mục khác/.test(l)));
   assert.match((await run(make(13, {}, Array.from({ length: 3 }, () => ({ ...R2, vat_account: undefined }))))).notes, /Chứng từ #1 › dòng 1, 2, 3: có tiền thuế nhưng thiếu vat_account/);
+});
+test("soat lan ba: hai quan ap gia tinh thue cao hon gia mua, hang mau 0 dong van chiu thue: cho qua, canh bao; ghi thap hon qua 20% thi chan", async () => {
+  const nk = (h, d) => make("18", { reftype: 318, pu_invoice: undefined, ...h }, { quantity: 10, unit_price: 1000000, amount: undefined, amount_oc: undefined, vat_amount: undefined, vat_amount_oc: undefined, vat_account: undefined, import_tax_rate: 10, vat_rate: 10, ...d });
+  const a = await run(nk({}, { import_tax_rate_price: 13000000, import_tax_amount: 1300000, vat_amount_oc: 1430000, vat_amount: 1430000 }));
+  assert.deepEqual([a.d[0].import_tax_rate_price, a.d[0].import_tax_amount, a.d[0].vat_amount, a.d[0].vat_rate], [13000000, 1300000, 1430000, 10]);
+  assert.match(a.notes, /import_tax_rate_price đang ghi 13\.000\.000.*10\.000\.000.*tờ khai hải quan/);
+  const b = await run(nk({}, { import_tax_rate_price: 13000000 })); assert.deepEqual([b.d[0].import_tax_amount, b.d[0].vat_amount], [1300000, 1430000]); // thue tinh theo gia hai quan ap
+  const c = await run(nk({}, { unit_price: 0, import_tax_rate_price: 5000000, import_tax_amount: 500000, vat_amount_oc: 550000, vat_amount: 550000 }));
+  assert.deepEqual([c.d[0].import_tax_rate_price, c.d[0].import_tax_amount, c.d[0].vat_amount], [5000000, 500000, 550000]); assert.match(c.notes, /import_tax_rate_price/);
+  await no(nk({}, { import_tax_rate_price: 7000000 }), /import_tax_rate_price đang ghi 7\.000\.000/);
+  await no(nk({}, { vat_amount_oc: 1430000, vat_amount: 1430000 }), /áp giá tính thuế khác thì ghi giá đó vào import_tax_rate_price/); // cau loi chi duoc loi ra
+});
+test("soat lan ba: canh bao lech nhieu nhat nam dau, khong bi che boi phieu, dong lech it", async () => {
+  const line = (over) => ({ quantity: 10, unit_price: 1000000, amount: undefined, amount_oc: undefined, vat_rate: 10, vat_amount_oc: 1000000 + over, vat_amount: 1000000 + over });
+  const one = await run(make("13", {}, Array.from({ length: 12 }, (_, i) => line(i === 10 ? 5000000 : 2))));
+  const first = one.notes.split("\n").find((x) => /tổng chênh/.test(x)); assert.match(first, /dòng 11,/); assert.match(first, /Dòng 11: .*5\.000\.000/); assert.match(first, /tổng chênh 5\.000\.022/);
+  const body = make("13", {}, line(9000000)), many = { ...body, voucher: [] };
+  for (let i = 0; i < 13; i++) many.voucher.push({ ...make("13", { org_refid: `66666666-6666-4666-8666-6666666666${10 + i}` }, line(i === 12 ? 9000000 : 10)).voucher[0] });
+  assert.match((await prepareBody(SAVE, many, dict())).notes.find((x) => /^CẢNH BÁO/.test(x)), /Chứng từ #13\b.*9\.000\.000/);
+});
+test("soat lan ba: phi truoc hai quan hai o lech nhau van nhac; ty le mot so le lech dang ke thi canh bao; thue trai dau thi chan", async () => {
+  const nk = await run(make("18", { reftype: 318, currency_id: "USD", exchange_rate: 25000, pu_invoice: undefined }, { quantity: 1, unit_price: 1000, amount: undefined, amount_oc: undefined, vat_amount: undefined, vat_amount_oc: undefined, vat_account: undefined, import_tax_rate: 10, import_charge_before_custom_amount_oc: 100, import_charge_before_custom_amount_main_currency: 2000000 }));
+  assert.match(nk.notes, /AMIS cộng hai ô lại; cùng một khoản thì bỏ một ô/);
+  const ck = (rate, cut) => make("13", { discount_type: 1 }, { quantity: 1, unit_price: 1000000000, amount: undefined, amount_oc: undefined, discount_rate: rate, discount_amount_oc: cut, vat_amount: undefined, vat_amount_oc: undefined });
+  assert.match((await run(ck(2.5, 25490000))).notes, /discount_amount_oc đang ghi 25\.490\.000.*25\.000\.000/); await no(ck(2.5, 26000000), /discount_amount_oc/);
+  assert.doesNotMatch((await run(ck(2.5, 25000000))).notes, /discount_amount_oc đang ghi/);
+  await no(make("13", {}, { quantity: 1, unit_price: 10000, amount: undefined, amount_oc: undefined, vat_rate: 10, vat_amount_oc: -1000, vat_amount: -1000 }), /trái dấu với tiền hàng/);
 });
