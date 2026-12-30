@@ -193,8 +193,9 @@ function checkVoucher(v, i, out, dupRefno, spec) {
       if (empty(d.vat_amount)) out.errors.push(`${DL}: có vat_rate nhưng thiếu vat_amount (tài liệu: bắt buộc khi có vat_rate).`);
       if (empty(d.vat_amount_oc)) out.errors.push(`${DL}: có vat_rate nhưng thiếu vat_amount_oc (tài liệu: bắt buộc khi có vat_rate).`);
       if (vr === -3 && empty(d.other_vat_rate)) out.errors.push(`${DL}: vat_rate = -3 (KHAC) nhưng thiếu other_vat_rate.`);
-      if (!empty(d.vat_amount) && !empty(d.amount) && vr > 0 && Math.abs(num(d.amount) * vr / 100 - num(d.vat_amount)) > Math.max(TOL, 1)) {
-        out.warnings.push(`${DL}: vat_amount ${d.vat_amount} lệch so với amount × ${vr}% = ${fmt(num(d.amount) * vr / 100)} (có thể do chiết khấu/làm tròn).`);
+      const net = num(d.amount) - (num(d.discount_amount) || 0);
+      if (!empty(d.vat_amount) && !empty(d.amount) && vr > 0 && !(key === "pu_voucher" && rt >= 318 && rt <= 328) && Math.abs(net * vr / 100 - num(d.vat_amount)) > Math.max(TOL, 1)) {
+        out.warnings.push(`${DL}: vat_amount ${d.vat_amount} lệch so với amount × ${vr}% = ${fmt(net * vr / 100)} (amount đã trừ chiết khấu).`);
       }
     }
     if (!isDesc) {
@@ -230,6 +231,8 @@ function checkVoucher(v, i, out, dupRefno, spec) {
     cmp("tổng detail.vat_amount_oc ≠ total_vat_amount_oc", sums.vat_oc, T("total_vat_amount_oc"), "warn");
   }
   if ("total_discount_amount" in v) cmp("tổng detail.discount_amount ≠ total_discount_amount", sums.disc, T("total_discount_amount"), "warn");
+  const imported = key === "pu_voucher" && rt >= 318 && rt <= 328; // nhap khau: thue GTGT nop hai quan, khong nam trong tien thanh toan cho nha cung cap
+  if (imported) return;
   // total_amount = sale + vat - discount (cong thuc tu tai lieu: Tong tien thanh toan)
   if (["total_sale_amount", "total_vat_amount", "total_discount_amount", "total_amount"].every((k) => !isNaN(T(k)))) {
     cmp("total_amount ≠ total_sale_amount + total_vat_amount − total_discount_amount", T("total_amount"), T("total_sale_amount") + T("total_vat_amount") - T("total_discount_amount"), "warn");

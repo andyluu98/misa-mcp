@@ -1,6 +1,7 @@
 // Lenh xoa de nghi lap chung tu (DELETE /amiskt/v1/delete): kiem noi dung truoc khi gui va noi ro ket qua.
 // Tai lieu MISA: chi xoa duoc de nghi CHUA lap thanh chung tu; moi phan tu gom voucher_type va org_refid (ma da dat khi gui).
-// Danh sach ma callback co "Hàm xóa" (data_type 2) nen lenh nay co the cung chay bat dong bo: Success chi chac la MISA da nhan. CHUA do tren MISA that.
+// Do that 31/12/2026: lenh chay bat dong bo, Success chi la MISA da nhan. De nghi chua lap bien mat khoi man hinh sau vai giay.
+// De nghi DA LAP va ma khong con ton tai cung tra Success, khong bao loi: chung tu, so du va dong de nghi giu nguyen. Ly do that chi co o callback.
 import { voucherSpec } from "./amiskt-validate.js";
 
 const GUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -43,6 +44,6 @@ export function deleteReceipt(body, status, data) {
   if (!ok) return { da_xoa: false, note: Object.hasOwn(CODES, code ?? "") ? CODES[code] : "MISA không nhận lệnh xóa. Đề nghị có thể vẫn còn, kiểm tra trên AMIS Kế toán." };
   return {
     da_xoa: "misa_da_nhan_lenh", org_refid: ids,
-    note: `MISA đã nhận lệnh xóa ${ids.length} đề nghị. Không có API đọc lại đề nghị nên hệ thống không tự xác nhận được: mở "Sinh chứng từ từ đề nghị lập CT kế toán" (nút ba chấm cạnh nút Thêm ở danh sách chứng từ), lấy dữ liệu đúng khoảng ngày để chắc đề nghị không còn. Nếu kế toán đã lập chứng từ từ trước thì chứng từ đó vẫn còn trong sổ.`,
+    note: `MISA đã nhận lệnh xóa ${ids.length} đề nghị. Không có API đọc lại đề nghị nên hệ thống không tự xác nhận được: mở "Sinh chứng từ từ đề nghị lập CT kế toán" (nút ba chấm cạnh nút Thêm ở danh sách chứng từ), lấy dữ liệu đúng khoảng ngày để chắc đề nghị không còn. MISA cũng trả thành công khi đề nghị đã lập thành chứng từ hoặc mã không tồn tại, và khi đó không xóa gì: chứng từ đã lập vẫn còn trong sổ.`,
   };
 }
