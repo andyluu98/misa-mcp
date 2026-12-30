@@ -31,8 +31,11 @@ Danh mục đầy đủ nằm trong `src/catalog.json`, gồm mô tả, tham s�
 | `amiskt_get_dictionary` | Đọc nhanh danh mục AMIS Kế toán |
 | `amiskt_callback_results` | Xem kết quả xử lý các lệnh ghi của AMIS Kế toán |
 | `meinvoice_verify_2fa` | Nhập mã OTP khi tài khoản meInvoice bật xác thực hai lớp |
-| `esign_login`, `esign_verify_otp` | Đăng nhập eSign và xác thực OTP |
-| `wesign_login_url`, `wesign_set_sid` | Đăng nhập WeSign qua trình duyệt và lấy phiên làm việc |
+| `ky_so_tep` | Đưa tệp vào để ký hoặc gửi mời ký, lấy tệp kết quả |
+| `esign_login`, `esign_verify_otp`, `esign_gui_lai_otp` | Đăng nhập eSign. Ở chế độ máy chủ, mật khẩu và OTP nhập trên trang riêng, không nhập trong khung chat |
+| `esign_chung_thu`, `esign_ky_tep`, `esign_ket_qua` | Xem chứng thư, ký số PDF, XML, Word, Excel, theo dõi và nhận tệp đã ký |
+| `wesign_login_url`, `wesign_set_sid` | Đăng nhập WeSign |
+| `wesign_gui_ky`, `wesign_tao_lo`, `wesign_trang_thai`, `wesign_huy`, `wesign_tai_ban_ky` | Gửi mời ký, tạo lô từ mẫu, theo dõi, hủy, tải bản đã ký |
 
 Cách xác thực từng sản phẩm được xử lý tự động: AMIS Kế toán và ASP dùng mã kết nối (access_code); meInvoice dùng tài khoản meInvoice; Xử lý hóa đơn dùng hai bước xác thực và tự điền mã đơn vị vào đường dẫn; AMIS CRM dùng api-key cùng AppID. eSign và WeSign cần người dùng nhập OTP hoặc đăng nhập trên trình duyệt theo quy định bảo mật của MISA. Các API lấy token, đăng nhập trong danh mục được đánh dấu không gọi trực tiếp (`callable: false`) vì MCP tự xác thực; đăng nhập eSign, WeSign và xác thực OTP dùng các công cụ riêng ở bảng trên.
 
@@ -44,6 +47,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Người dùng xác nhận trực tiếp.** Với client hỗ trợ hộp hỏi của MCP (elicitation), mỗi lệnh ghi hiện tóm tắt nội dung và chỉ thực hiện khi người dùng bấm đồng ý; trợ lý AI không tự xác nhận thay. Với client chưa hỗ trợ, dùng mã xác nhận như mô tả dưới đây.
 - **Phân loại đọc/ghi theo danh sách duyệt sẵn.** Mỗi API trong `src/catalog.json` có cờ `read` đã rà soát thủ công. Với `misa_call` (đường dẫn tự do), chỉ GET hoặc POST trùng khớp chính xác một API đọc trong danh mục mới được coi là đọc; mọi trường hợp còn lại là ghi. Đường dẫn chứa `?`, `#`, `..`, `\`, khoảng trắng bị từ chối.
 - **Xác nhận từng lệnh ghi bằng mã xác nhận.** Lần gọi thứ nhất trả bản xem trước và `confirm_code`. Lệnh chỉ thực hiện khi gọi lại đúng nội dung đó kèm `confirm_token` bằng mã vừa nhận. Mã ngẫu nhiên, dùng đúng một lần (kể cả khi gửi đồng thời nhiều lệnh), hiệu lực 10 phút và chỉ khớp đúng nội dung đã xem trước; thay đổi bất kỳ chi tiết nào đều phải xem trước lại. Gửi lại mã đã dùng sẽ bị từ chối và không được cấp mã mới, tránh ghi trùng.
+- **Ký số đi đường riêng.** Lệnh ký số và gửi tài liệu ký không thực hiện được qua `misa_call`, `misa_call_endpoint`. Mỗi lần đồng ý chỉ gửi đúng một yêu cầu ký; lỗi mạng hoặc quá hạn không tự ký lại.
 - **Chặn các đường vòng.** Header đổi phương thức (`X-HTTP-Method-Override`...), header ghi đè xác thực, khóa trùng chỉ khác chữ hoa và lệnh GET vào đường dẫn ghi đều bị từ chối. MCP không tự đi theo chuyển hướng (3xx) để token không bị gửi sang máy chủ khác. Địa chỉ chuyển về của WeSign chỉ nhận các tên miền MISA, có thể bổ sung bằng `WESIGN_REDIRECT_HOSTS`.
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
@@ -65,8 +69,8 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 3. Sau khi MISA phê duyệt, mở từng sản phẩm trong trang ứng dụng để lấy ClientID, Client Secret hoặc API Key.
 4. Lấy thông tin kết nối từ phần mềm của doanh nghiệp:
    - **AMIS Kế toán:** đăng nhập bằng tài khoản quản trị, chọn Cài đặt, Kết nối ứng dụng, API Kết nối, Open API; bật "Cho phép đẩy dữ liệu từ phần mềm khác qua kết nối API" và sao chép "Mã kết nối của công ty".
-   - **MISA ASP:** lấy mã kết nối tương tự trong phần mềm ASP.
-   - **AMIS CRM:** vào Thiết lập, Kết nối, API để lấy AppID và Mã kết nối.
+   - **MISA ASP:** đăng nhập asp.misa.vn bằng tài khoản có quyền quản trị để lấy mã kết nối của công ty (`ASP_ACCESS_CODE`).
+   - **AMIS CRM:** đăng nhập bằng tài khoản quản trị, chọn biểu tượng bánh răng, Kết nối, API, thẻ Thiết lập; tự đặt AppID (`CRM_APP_ID`, chỉ gồm chữ không dấu và số) và tạo Mã bảo mật (`CRM_CONNECT_CODE`).
    - **meInvoice, Xử lý hóa đơn, eSign:** dùng tài khoản đăng nhập của sản phẩm.
 
 Open API của MISA không tính phí; doanh nghiệp cần có gói phần mềm MISA tương ứng. MISA có gói hỗ trợ tích hợp riêng có tính phí nếu cần đội kỹ thuật MISA đồng hành (cần xác nhận lại với MISA tại thời điểm triển khai).
@@ -164,8 +168,10 @@ Trên máy cá nhân, mỗi doanh nghiệp dùng một tệp `.env` riêng và m
 - Một số API giới hạn 10 lần gọi mỗi phút (meInvoice, WeSign); MCP tự giãn nhịp gọi trong phạm vi một tiến trình.
 - Một số mục trong danh mục không gọi được qua MCP và được đánh dấu `callable: false`: đặc tả callback phía đối tác (`/route_callback`), ký XML trên máy cục bộ (`{computerName}:12019/api/SignXML`) và trang mô tả mã lỗi WeSign.
 - Token AMIS Kế toán có hiệu lực 24 giờ, ASP 12 giờ, meInvoice luồng phát hành 14 ngày; MCP tự lấy lại.
-- Xác thực eSign, WeSign, AMIS CRM và ASP được viết theo tài liệu MISA, chưa vận hành thử trên tài khoản thật: cần xác nhận lại khi triển khai.
-- Cập nhật danh mục API khi MISA thay đổi: tải tài liệu sản phẩm từ cổng MISA Developer rồi chạy `python scripts/build_catalog.py <thu-muc-tai-lieu>`.
+- eSign, WeSign, AMIS CRM và ASP được kiểm thử trọn đường với máy chủ giả lập dựng theo tài liệu MISA, **chưa vận hành trên tài khoản thật**: cần chạy thử khi triển khai. Với CRM và ASP, lệnh `misa-quan-ly thu-ket-noi` đối chiếu các giả định với dữ liệu thật, chỉ dùng API đọc.
+- AMIS CRM, MISA ASP: bản xem trước có mục `validation` theo tài liệu MISA (chỉ cảnh báo). Sau khi ghi CRM, đọc `ket_qua_tung_dong`: chỉ gửi lại các dòng lỗi, không gửi lại cả lô.
+- MISA khóa mã kết nối khi có 30 yêu cầu lỗi trong 10 giây (10, 30, 120 phút; vi phạm lần thứ 11 khóa vĩnh viễn). MCP tự chờ khi gần ngưỡng với CRM, ASP và dừng gọi khi MISA báo khóa. Không dùng chung ClientID cho phần mềm khác đang phát sinh nhiều lỗi.
+- Cập nhật danh mục API khi MISA thay đổi: tải tài liệu sản phẩm từ cổng MISA Developer rồi chạy `python scripts/build_catalog.py <thu-muc-tai-lieu>`. Bảng trường của CRM và ASP: `python scripts/build-crm-schema.py <AMISCRM.json> src/crm-schema.json`, `python scripts/build-asp-schema.py <ASP.json> src/asp-schema.json`.
 
 ## 9. Đào tạo và triển khai cho doanh nghiệp
 

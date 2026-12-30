@@ -48,6 +48,15 @@ Khi yêu cầu thay đổi dữ liệu, Claude hiển thị nội dung sẽ gử
 
 Chứng từ đã gửi được chuyển thành đề nghị trên AMIS Kế toán và chỉ vào sổ khi kế toán lập chứng từ, ghi sổ. Tồn kho và công nợ chưa thay đổi ngay sau khi gửi. Không gửi lại; cần kiểm tra thì hỏi kế toán.
 
+### Ký số
+
+Để ký số, yêu cầu Claude đăng nhập eSign, mở đường dẫn nhận được, nhập mã cá nhân rồi nhập tài khoản eSign trên trang đó.
+
+- Không nhập mật khẩu hoặc OTP vào khung chat.
+- Không mở đường dẫn ký số do người khác gửi.
+- Trước khi duyệt trên điện thoại, đối chiếu tên tệp và 8 ký tự đầu của SHA-256 (nằm trong ngoặc vuông) với bản xem trước.
+- Tải tệp đã ký về ngay sau khi ký.
+
 ## 4. Khi gặp lỗi
 
 | Thông báo | Ý nghĩa và cách xử lý |

@@ -67,9 +67,13 @@ Chỉ điền các sản phẩm sẽ sử dụng:
 | meInvoice | `MEINVOICE_CLIENT_ID`, `MEINVOICE_CLIENT_SECRET`, mã số thuế, tài khoản, mật khẩu | MISA Developer; tài khoản meInvoice của công ty |
 | Xử lý hóa đơn | `XLHD_CLIENT_ID`, mã số thuế, tài khoản, mật khẩu | MISA Developer; tài khoản Xử lý hóa đơn |
 | AMIS CRM | `CRM_API_KEY`, `CRM_APP_ID`, `CRM_CONNECT_CODE` | Khóa API trên MISA Developer; AppID và mã kết nối trong AMIS CRM |
-| MISA ASP | `ASP_CLIENT_ID`, `ASP_ACCESS_CODE` | MISA Developer; mã kết nối trong ASP |
+| MISA ASP | `ASP_CLIENT_ID`, `ASP_ACCESS_CODE`, `ASP_BRANCH_ID` | MISA Developer; mã kết nối trong asp.misa.vn (tài khoản quản trị); `ASP_BRANCH_ID` chọn từ danh sách lệnh `thu-ket-noi` in ra |
+| eSign | `ESIGN_CLIENT_ID`, `ESIGN_CLIENT_SECRET`; bỏ trống `ESIGN_USERNAME`, `ESIGN_PASSWORD` | MISA Developer; mỗi nhân viên tự đăng nhập tài khoản eSign của mình |
+| WeSign | `WESIGN_CLIENT_ID`, `WESIGN_CLIENT_SECRET` | MISA Developer; mỗi nhân viên tự đăng nhập tài khoản WeSign của mình |
 
 Lệnh `thu-ket-noi` đăng nhập thật và gọi một API chỉ đọc của từng sản phẩm, in nguyên văn lỗi MISA trả về nếu có. Với AMIS Kế toán, lệnh in thêm tên công ty và `branch_id` của từng đơn vị. Tài khoản meInvoice bật xác thực hai lớp cần đặt thêm `MEINVOICE_DEVICE_ID=misa-mcp` để hệ thống nhớ thiết bị sau lần nhập OTP đầu tiên.
+
+Lần đầu cấu hình CRM hoặc ASP, chạy `misa-quan-ly thu-ket-noi` trước khi bật quyền ghi. Lệnh đối chiếu cách MCP hiểu dữ liệu với dữ liệu thật và ghi ĐÚNG, SAI hoặc CHƯA RÕ cho từng mục. Có dòng SAI thì chưa bật ghi, gửi nguyên các dòng đó cho người phát triển. Dòng CHƯA RÕ thường do chưa có dữ liệu: thêm một bản ghi thử rồi chạy lại.
 
 Giữ `MISA_ALLOW_WRITE=0` trong giai đoạn vận hành thử để toàn hệ thống ở chế độ chỉ xem. Khi cần ghi dữ liệu, thực hiện theo mục 7.
 
@@ -220,7 +224,16 @@ Khi cấp quyền và khi chạy `kiem-tra`, hệ thống cảnh báo trường 
 - Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 8.
 - Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh. Hóa đơn điện tử meInvoice không thuộc phạm vi ẩn giá; tệp hóa đơn đầu vào (PDF, ZIP) bị chặn tải với vai trò ẩn giá.
 - Danh sách nhân viên, vai trò và nhật ký tách riêng theo từng công ty. Người làm việc cho hai công ty có hai mã cá nhân; khóa ở một công ty không khóa ở công ty còn lại (mục 12).
-- Ký số eSign và tài liệu WeSign chưa hỗ trợ ở chế độ nhiều người dùng: phiên đăng nhập dùng chung cho cả công ty nên không phân biệt được người ký.
+- Ký số eSign và WeSign dùng phiên riêng của từng người, mới kiểm thử với MISA giả lập, chưa chạy với tài khoản ký số thật.
+
+### Ký số eSign và WeSign
+
+Không vai trò mẫu nào có quyền ký. Cấp `ghi ky_so` (ký số), `ghi tai_lieu_ky` (gửi mời ký), `xoa tai_lieu_ky` (hủy tài liệu) cho đúng người cần dùng.
+
+- Mỗi người tự đăng nhập tài khoản ký số của mình trên trang của máy chủ, qua đường dẫn dùng một lần, hiệu lực 10 phút. Quản trị không giữ mật khẩu ký số của nhân viên.
+- Phiên chỉ nằm trong bộ nhớ, tối đa 12 giờ, mất khi khóa người, đổi mã hoặc khởi động lại dịch vụ. Tệp đã ký cũng chỉ nằm trong bộ nhớ: tải về ngay sau khi ký.
+- Nhật ký ghi người ký, tài khoản eSign, chứng thư, tên tệp, SHA-256 và người nhận; không ghi mật khẩu, OTP, token.
+- Sự kiện `ky_so_sai_nguoi` trong nhật ký nghĩa là có người mở đường dẫn cấp cho người khác: cần xác minh với cả hai bên.
 
 ## 7. Bật quyền ghi dữ liệu
 
