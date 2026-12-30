@@ -158,6 +158,31 @@ test("nho dem cu: vua sua danh muc thi doc lai truoc khi bao loi; het han thi do
     assert.equal((await run(doc(line()), rd)).d[0].main_quantity, 120);
   } finally { mock.timers.reset(); }
 });
+test("don gia theo don vi chinh: chia he so quy doi, dung truong co trong tai lieu cua tung loai", async () => {
+  const one = async (voucher_type, x) => (await run(doc(line(x), { voucher_type }))).d[0];
+  const a = await one(7, { unit_price_finance: 120000, unit_price_management: "60000.0", unit_price: 9 });
+  assert.equal(a.main_unit_price_finance, 10000); assert.equal(a.main_unit_price_management, 5000); assert.ok(!("main_unit_price" in a), "loai 7 khong co main_unit_price");
+  assert.equal((await one(7, { unit_name: "Viên", unit_price_finance: 1000 })).main_unit_price_finance, 10000); // phep chia: 1 Hop = 10 Vien
+  assert.equal((await one(7, { unit_name: "Hộp", unit_price_finance: 777.5 })).main_unit_price_finance, 777.5);
+  assert.equal((await one(13, { unit_price: 100000 })).main_unit_price, 8333.3333333333);
+  assert.equal((await one("18", { unit_price: 24 })).main_unit_price, 2); // truong nam o bang "Thong tin khac"
+  const b = await one(8, { unit_price_finance: 12, unit_price_management: 12 });
+  assert.equal(b.main_unit_price_finance, 1); assert.ok(!("main_unit_price_management" in b));
+  assert.ok(!("main_unit_price" in (await one(99, { unit_price: 12 }))), "loai la: khong dien");
+});
+test("don gia da ghi: bang 0 thi dien, lam tron thi giu, mau thuan chi canh bao va khong neu gia; khong bao gio chan", async () => {
+  const go = async (x, rd) => { const r = await run(doc(line(x), { voucher_type: 13 }), rd); return { v: r.d[0].main_unit_price, n: r.notes.join("\n") }; };
+  for (const main_unit_price of [0, "0.0", "", null]) assert.equal((await go({ unit_price: 120, main_unit_price })).v, 10);
+  for (const main_unit_price of [8333, 8333.33, "8333.3"]) { const r = await go({ unit_price: 100000, main_unit_price }); assert.equal(r.v, main_unit_price); assert.ok(!/CẢNH BÁO/.test(r.n)); }
+  for (const main_unit_price of [100000, 8334, 8000]) { const r = await go({ unit_price: 100000, main_unit_price }); assert.equal(r.v, main_unit_price); assert.match(r.n, /CẢNH BÁO: 1 dòng.*#1 › dòng 1/); assert.ok(!/8333|8334|100000|8000/.test(r.n), r.n); }
+  assert.match((await go({ unit_price: 16.8, main_unit_price: 1 })).n, /CẢNH BÁO/); // 1.4 lam tron thanh 1: lech qua nhieu
+  for (const x of [{ unit_price: 0 }, { unit_price: "abc" }, { unit_price: "1.000,5" }, { unit_price: 1e-12 }, {}]) assert.equal((await go(x)).v, undefined);
+  assert.equal((await go({ unit_price: 12, main_unit_price: "abc" })).v, "abc");
+  const dv = await go({ unit_price: 12, unit_name: "Gói" }, dict([item("SP1", { inventory_item_type: 2 })])); // dich vu khong quy doi duoc
+  assert.equal(dv.v, undefined);
+  const an = await go({ quantity: 5 }, dict([item("SP1", { unit_price: 987654, sale_price1: 987654 })])); // gia trong danh muc khong lo ra
+  assert.equal(an.v, undefined); assert.ok(!/987654|đơn giá/.test(an.n));
+});
 test("prepareBody: quy doi dung dau ghi chu, khong sua body goc, ap dung ca ASP, nhac is_posted_finance", async () => {
   for (const p of ["/amiskt/v1/save", "/asp/v1/save"]) {
     const body = { org_company_code: "x", ...doc(line(), { is_posted_finance: true }) };

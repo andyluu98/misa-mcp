@@ -8,11 +8,21 @@
 // Trang tro giup MISA noi ro cong thuc (helpact.misa.vn/kb/quan_ly_hang_hoa_theo_nhieu_don_vi_tinh_vlxd1, xem 30/12/2026):
 //   Phep nhan: 1 don vi chuyen doi = (ty le) don vi chinh;  Phep chia: 1 don vi chuyen doi = (1 / ty le) don vi chinh.
 //   => "*": main_quantity = quantity * ty le;  "/": main_quantity = quantity / ty le.
-// Tren MISA that moi do don vi trung don vi chinh (ty le 1). MISA ASP cung cau truc chung tu nhung CHUA do.
+// Da do tren MISA that 30/12/2026 (phieu nhap kho): 1 Thung (nhan 12) va 30 Vien (chia 10) -> ton tang dung 12 + 3 Goi.
+// MISA ASP cung cau truc chung tu nhung CHUA do.
+// Don gia theo don vi chinh (main_unit_price...) thieu thi AMIS hien 0,00: dien = don gia / he so quy doi. Chi la thong tin
+// kem theo nen khong bao gio chan vi don gia, va ghi chu khong neu gia (vai tro an gia cung doc ghi chu nay).
+import { readFileSync } from "node:fs";
 import { voucherSpec } from "./amiskt-validate.js";
 
 const MAIN = ["main_quantity", "main_convert_rate", "exchange_rate_operator", "main_unit_id", "main_unit_name"];
 const LINE_KEYS = new Set([...MAIN, "quantity", "unit_id", "unit_name", "inventory_item_id", "inventory_item_code", "inventory_item_type", "is_description", "detail"]);
+// Moi loai chung tu co truong don gia theo don vi chinh nao (dong chi tiet, ke ca bang "Thong tin khac" cua dong chi tiet).
+const PRICES = ["unit_price", "unit_price_finance", "unit_price_management"];
+const PRICE_KEYS = new Map(Object.values(JSON.parse(readFileSync(new URL("./amiskt-schema.json", import.meta.url), "utf8")).vouchers).map((v) => {
+  const names = new Set([...v.detail, ...Object.entries(v.sub || {}).filter(([k]) => /_detail$/.test(k)).flatMap(([, f]) => f)].map((f) => f.name));
+  return [String(v.voucher_type), PRICES.filter((k) => names.has(`main_${k}`))];
+}));
 const ITEMS = 2; // data_type cua danh muc Vat tu hang hoa
 const PAGE = 1000;
 const MAX_PAGES = 300;
@@ -38,6 +48,25 @@ function sameQuantity(given, exact) {
   if (near(given, exact, 1e-9)) return true;
   const places = Math.max(2, (String(given).split(".")[1] || "").length);
   return places <= 10 && near(given, Number(exact.toFixed(places)), 1e-9);
+}
+
+// Gia nguoi goi ghi thuong lam tron toi dong: chap nhan lech nua don vi o so le cuoi ho ghi, nhung khong qua 1%.
+function samePrice(given, exact) {
+  const places = (String(given).split(".")[1] || "").length;
+  return near(given, exact, 1e-9) || (Math.abs(given - exact) <= 0.5 * 10 ** -places + 1e-9 && near(given, exact, 0.01));
+}
+// Dien don gia theo don vi chinh con trong hoac bang 0. Tra ve true neu so nguoi goi ghi mau thuan (chi de canh bao).
+function fillPrices(d, keys, { op, rate }) {
+  let odd = false;
+  for (const k of keys) {
+    const price = toNum(d[k]), own = empty(d[`main_${k}`]) ? 0 : toNum(d[`main_${k}`]);
+    if (!price || Number.isNaN(own)) continue; // khong co don gia, hoac khong doc duoc: de nguyen
+    const main = convert(price, op === "/" ? "*" : "/", rate);
+    if (!Number.isFinite(main) || main === 0) continue;
+    if (own === 0) d[`main_${k}`] = main;
+    else if (!samePrice(own, main)) odd = true;
+  }
+  return odd;
 }
 
 // ---- Danh muc hang hoa: doc tung trang, dung ngay khi da thay du mat hang can tim ----
@@ -121,7 +150,7 @@ function findUnit(d, u) {
   return { unit: hit[0] };
 }
 
-// Tinh cho mot dong. Tra { error } hoac { fill, main, factor, unitName, mainName }.
+// Tinh cho mot dong. Tra { error } hoac { fill, unit, main, factor, unitName, mainName }.
 function solve(d, q, item) {
   const u = unitsOf(item);
   if (empty(u.main.id) && empty(u.main.name)) return { error: "mặt hàng chưa có đơn vị tính chính trên MISA. Khai báo đơn vị tính chính cho mặt hàng trước." };
@@ -139,7 +168,7 @@ function solve(d, q, item) {
   if (!Number.isFinite(main) || main === 0) return { error: `không quy đổi được ${show(d.quantity)} ${unitName} ra ${mainName}; ${right}.` };
   if (!empty(d.main_quantity) && !sameQuantity(toNum(d.main_quantity), main)) return { error: `main_quantity = ${show(d.main_quantity)} mâu thuẫn với quantity = ${show(d.quantity)} ${unitName}, phải là ${main} ${mainName}; ${right}. Sửa lại hoặc bỏ trống main_quantity.` };
   const want = { main_quantity: main, main_convert_rate: rate, exchange_rate_operator: op, main_unit_id: u.main.id, main_unit_name: u.main.name };
-  return { fill: Object.fromEntries(MAIN.filter((k) => empty(d[k]) && !empty(want[k])).map((k) => [k, want[k]])), main, factor, unitName, mainName };
+  return { fill: Object.fromEntries(MAIN.filter((k) => empty(d[k]) && !empty(want[k])).map((k) => [k, want[k]])), unit, main, factor, unitName, mainName };
 }
 
 // ---- Tim cac dong hang hoa trong chung tu, o detail va moi khoi con ----
@@ -192,7 +221,7 @@ export async function fillMainQuantity(body, readDict) {
       if (q === 0) { if (given) fail(`main_quantity = ${given} nhưng quantity ${empty(d.quantity) ? "bỏ trống" : "bằng 0"}. Điền quantity cho khớp.`); continue; }
       if (given === 0) { fail(`main_quantity = 0 trong khi quantity = ${show(d.quantity)}. Bỏ trống main_quantity để hệ thống tự tính, hoặc điền đúng số.`); continue; }
       if (!coded) { fail("có quantity nhưng thiếu cả inventory_item_code lẫn inventory_item_id nên không tra được đơn vị chính. Điền mã hàng."); continue; }
-      todo.push({ d, q, label, service });
+      todo.push({ d, q, label, service, prices: PRICE_KEYS.get(String(v.voucher_type ?? "").trim()) || [] });
     }
   });
   if (errors.length) refuse(errors);
@@ -219,12 +248,13 @@ export async function fillMainQuantity(body, readDict) {
     }
   }
 
-  const converted = [];
+  const converted = [], oddPrices = [];
   let kept = 0;
   results.forEach((r, i) => {
-    const { d, label } = todo[i];
+    const { d, label, prices } = todo[i];
     if (r.error) return void (r.service ? soft : errors).push(`${label} (${show(d.inventory_item_code || d.inventory_item_id)}): ${r.error}`);
     Object.assign(d, r.fill);
+    if (fillPrices(d, prices, r.unit)) oddPrices.push(label.replace(/^Chứng từ /, ""));
     if (r.factor !== 1) converted.push(`${QUY_DOI} ${label.replace(/^Chứng từ /, "")} (${show(d.inventory_item_code || d.inventory_item_id, 20)}): ${show(d.quantity, 20)} ${r.unitName} = ${show(d.main_quantity, 20)} ${r.mainName}`);
     else if (Object.keys(r.fill).length) kept++;
   });
@@ -233,6 +263,7 @@ export async function fillMainQuantity(body, readDict) {
   if (converted.length > MAX_NOTES) notes.push(`${QUY_DOI}: còn ${converted.length - MAX_NOTES} dòng nữa, xem main_quantity từng dòng trong nội dung gửi.`);
   if (converted.length) notes.push("Quy đổi lấy theo phép tính nhân hoặc chia khai báo trong danh mục hàng hóa của MISA. Kiểm tra số lượng theo đơn vị chính trước khi đồng ý.");
   if (kept) notes.push(`Đã điền số lượng theo đơn vị chính cho ${kept} dòng dùng đúng đơn vị chính (số lượng giữ nguyên).`);
+  if (oddPrices.length) notes.push(`CẢNH BÁO: ${oddPrices.length} dòng có đơn giá theo đơn vị chính (main_unit_price...) không khớp đơn giá chia cho hệ số quy đổi, vẫn gửi đúng số đã ghi. Kiểm tra lại, hoặc bỏ trống để hệ thống tự tính. Các dòng: ${oddPrices.slice(0, 5).join("; ")}${oddPrices.length > 5 ? "..." : ""}`);
   if (ignored) notes.push(`${ignored} dòng có hàng hóa và số lượng nhưng is_description = true: MISA coi là dòng ghi chú. Bỏ is_description nếu đây là dòng hàng thật.`);
   if (soft.length) notes.push(`${soft.length} dòng dịch vụ chưa điền được số lượng theo đơn vị chính, vẫn gửi vì dịch vụ không quản lý tồn kho. Ví dụ: ${soft[0]}`);
   return notes;
