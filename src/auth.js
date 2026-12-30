@@ -236,7 +236,7 @@ function flattenOrgs(list) {
     if (Array.isArray(x)) return x.forEach(walk);
     if (x && typeof x === "object") {
       if (x.Id) out.push(x);
-      walk(x.Children ?? x.children);
+      walk(x.Childrens ?? x.Children ?? x.children); // MISA that tra "Childrens"
     }
   };
   walk(list);
@@ -259,8 +259,8 @@ async function botOrgLoad() {
   const orgs = flattenOrgs(unwrap(o.data?.Data));
   if (orgs.length === 0) fail("Xử lý hóa đơn: không lấy được danh sách đơn vị (organizations).", o);
   if (orgs.length > 1) {
-    const choices = orgs.map((x) => `${x.Id} (${x.Name || x.OrganizationName || x.Code || "không tên"})`).join("; ");
-    fail(`Xử lý hóa đơn: tài khoản có ${orgs.length} đơn vị, hãy đặt XLHD_ORGANIZATION_ID trong .env (hoặc truyền path_params) bằng một trong: ${choices}`);
+    const choices = orgs.slice(0, 20).map((x) => `${x.Id} (${x.Name || x.OrganizationName || x.Code || "không tên"})`).join("; ");
+    fail(`Xử lý hóa đơn: tài khoản có ${orgs.length} đơn vị, hãy đặt XLHD_ORGANIZATION_ID trong .env (hoặc truyền path_params) bằng một trong: ${choices}${orgs.length > 20 ? `; ... và ${orgs.length - 20} đơn vị nữa (xem đủ bằng MEINVOICEBOT:4)` : ""}`);
   }
   cache.BOT_ORG = orgs[0].Id;
   return cache.BOT_ORG;

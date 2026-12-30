@@ -134,18 +134,17 @@ async function once(method, url, headers, body, timeoutMs, binary) {
       try { await res.body?.cancel(); } catch { /* bo qua */ }
       return { status: res.status, data: { _error: redirectMessage(res.status, res.headers.get("location"), url), _redirect: true }, res };
     }
-    let text;
-    if (binary) {
-      // API tai tep: MISA co the tra JSON (noi dung base64) hoac tra thang tep nhi phan.
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (!/^\s*["[{]/.test(buf.subarray(0, 64).toString("latin1"))) return { status: res.status, data: { _file: buf, contentType: res.headers.get("content-type") || "" }, res };
-      text = buf.toString("utf8");
-    } else text = await res.text();
+    const bytes = Buffer.from(await res.arrayBuffer());
+    // API tai tep ky so: MISA co the tra JSON (noi dung base64) hoac tra thang tep nhi phan.
+    if (binary && !/^\s*["[{]/.test(bytes.subarray(0, 64).toString("latin1"))) return { status: res.status, data: { _file: bytes, contentType: res.headers.get("content-type") || "" }, res };
+    const text = new TextDecoder().decode(bytes);
     let data;
     try {
       data = JSON.parse(text);
     } catch {
       data = { _raw: mask(text.length > 4e6 ? text.slice(0, 4e6) : text).slice(0, 20000) }; // che TRUOC khi cat: bi mat nam vat qua moc cat khong con nua dau
+      // Tep nhi phan (PDF, ZIP): giu byte goc, doc nhu chu la hong. Khong liet ke duoc nen khong lot vao JSON tra ra.
+      if (/^(%PDF-|PK\u0003\u0004)/.test(bytes.subarray(0, 8).toString("latin1"))) Object.defineProperty(data, "_bytes", { value: bytes, enumerable: false });
     }
     return { status: res.status, data, res };
   } catch (e) {

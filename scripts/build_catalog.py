@@ -76,7 +76,7 @@ OVERRIDE_READ = {
 # Lenh KHONG goi duoc qua MCP (tai lieu mo ta phia doi tac / may cuc bo / trang loi / URL trinh duyet).
 NOT_CALLABLE = {
     K("AMISKT", "POST", "/route_callback", "Xây dựng callback"): "Day la tai lieu huong dan xay dung ham callback (webhook) PHIA DOI TAC; AMIS Ke toan goi vao may chu cua ban, khong phai API de MCP goi.",
-    K("MEINVOICE", "POST", "{computerName}:12019/api/SignXML", "Ký số dữ liệu XML"): "Ky XML chay tren MAY CUC BO cai tool ky so (http://{computerName}:12019/api/SignXML), khong thuoc API MISA; MCP khong goi duoc. Hay ky bang tool ky so roi dung API 'Phat hanh XML da ky so' (MEINVOICE /invoice/publishing/token) de phat hanh.",
+    K("MEINVOICE", "POST", "{computerName}:12019/api/SignXML", "Ký số dữ liệu XML"): "Đây là chương trình ký số chạy trên máy kế toán có cắm USB token (http://TÊN-MÁY:12019/api/SignXML, cổng 12019 đến 12023), không phải API trên mạng của MISA nên MCP không gọi được. Doanh nghiệp chỉ có USB token nên tạo hóa đơn nháp (MEINVOICE:25) rồi ký và phát hành trên app3.meinvoice.vn. Muốn tự nối: tạo XML bằng MEINVOICE:8, ký tại máy đó (mã PIN chỉ nhập tại máy, không đưa vào Claude), phát hành XML đã ký bằng MEINVOICE:10.",
     K("WESIGN", "GET", "/Error", "Mô tả các mã lỗi hay gặp"): "Trang mo ta ma loi, khong phai API.",
     K("WESIGN", "GET", "/get-sid", "Lấy SID (session id)"): "Là URL đăng nhập trình duyệt, dùng công cụ wesign_login_url",
     # API cap token / dang nhap: MCP tu xac thuc o auth.js, goi qua misa_call se lam sai co che cache/OTP/gioi han toc do.

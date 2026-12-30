@@ -58,7 +58,12 @@ test("ma cong ty, ma so thue tu dien; ma so thue cua phap nhan khac bi chan", as
   assert.equal(JSON.parse(S.stub.hits.at(-1).body).org_company_code, "misa-mcp");
   await k.call("misa_read_endpoint", { id: "AMISKT:48" });
   assert.equal(JSON.parse(S.stub.hits.at(-1).body).org_company_code, undefined); // API khong yeu cau thi khong them
-  const r = await k.call("misa_call_endpoint", { id: "MEINVOICE:25", query: { invoiceWithCode: true }, body: [{}] });
+  // Hoa don rong bi chan truoc khi xem truoc (meinvoice-check.js), nen dung mot hoa don nhap hop le.
+  const ngay = new Date().toISOString().slice(0, 10), kh = `1C${ngay.slice(2, 4)}TYY`, reply = S.stub.reply;
+  S.stub.reply = (u, ...a) => (/invoiceweb\/templates/.test(u) ? { Success: true, Data: [{ IPTemplateID: "M1", InvSeries: kh }] } : /getlist/.test(u) ? { Success: true, Data: [] } : reply?.(u, ...a));
+  const hoaDon = { RefID: "11111111-1111-4111-8111-111111111111", InvSeries: kh, InvDate: ngay, PaymentMethod: "TM/CK", AccountObjectName: "A", TotalSaleAmountOC: 1000, TotalVATAmountOC: 0, TotalAmountOC: 1000, InvoiceDetails: [{ InventoryItemType: 0, Description: "Hang", UnitName: "Cai", Quantity: 1, UnitPrice: 1000, AmountOC: 1000, VATRate: 0, VATAmountOC: 0 }] };
+  const r = await k.call("misa_call_endpoint", { id: "MEINVOICE:25", query: { invoiceWithCode: true }, body: [hoaDon] });
+  S.stub.reply = reply;
   assert.equal(r.preview?.headers?.TaxCode ?? r.preview?.headers?.taxcode, "0100000000", JSON.stringify(r).slice(0, 300));
   assert.equal((await k.call("misa_call_endpoint", { id: "MEINVOICE:25", body: [{}], headers: { TaxCode: "0999999999" } })).denied, true);
   await k.close();
