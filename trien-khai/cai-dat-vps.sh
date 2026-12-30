@@ -40,19 +40,21 @@ done
 
 say "1/7 Cập nhật hệ thống và cài gói nền"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -yq ca-certificates curl gnupg ufw fail2ban python3-systemd unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
+# Ubuntu mới cài thường đang tự cập nhật và giữ khóa: chờ tối đa 5 phút thay vì báo lỗi.
+apt_cho() { apt-get -o DPkg::Lock::Timeout=300 "$@"; }
+apt_cho update -q
+apt_cho install -yq ca-certificates curl gnupg ufw fail2ban python3-systemd unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
 
 say "2/7 Cài Node.js 22 và Caddy từ kho chính thức"
 if [ ! -x /usr/bin/node ] || [ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg
   echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-  apt-get update -q && apt-get install -yq nodejs
+  apt_cho update -q && apt_cho install -yq nodejs
 fi
 if ! command -v caddy >/dev/null; then
   curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -q && apt-get install -yq caddy
+  apt_cho update -q && apt_cho install -yq caddy
 fi
 
 say "3/7 Tạo tài khoản riêng và chép chương trình"
