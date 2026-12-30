@@ -216,7 +216,7 @@ test("VULN (TRUNG BINH): chung tu khong co truong total_* -> ban tom tat KHONG h
   const b = voucher3();
   const v = b.voucher[0];
   for (const k of Object.keys(v)) if (/^total_/.test(k)) delete v[k];
-  v.detail = v.detail.map((d) => ({ ...d, amount: 5e9, amount_oc: 5e9 }));
+  v.detail = v.detail.map((d) => ({ ...d, unit_price: 5e9 / d.quantity, amount: 5e9, amount_oc: 5e9, vat_amount: 5e8, vat_amount_oc: 5e8 }));
   const msg = await summaryOf({ product: "AMISKT", method: "POST", path: SAVE, body: b });
   assert.match(msg.replace(/[.,\s]/g, ""), /5000000000|15000000000|5e\+?9/);
 });

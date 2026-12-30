@@ -60,6 +60,7 @@ function fillPrices(d, keys, { op, rate }) {
   let odd = false;
   for (const k of keys) {
     const price = toNum(d[k]), own = empty(d[`main_${k}`]) ? 0 : toNum(d[`main_${k}`]);
+    if (d.is_promotion === true && price === 0 && !empty(d[k]) && empty(d[`main_${k}`])) { d[`main_${k}`] = 0; continue; } // hang khuyen mai, hang tang
     if (!price || Number.isNaN(own)) continue; // khong co don gia, hoac khong doc duoc: de nguyen
     const main = convert(price, op === "/" ? "*" : "/", rate);
     if (!Number.isFinite(main) || main === 0) continue;

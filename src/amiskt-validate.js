@@ -64,7 +64,7 @@ function parseDate(v) {
 
 // Kiem tra kieu mot truong theo cot "Kieu du lieu" cua tai lieu. Tra ve chuoi loi hoac null.
 function typeProblem(f, v) {
-  const t = String(f.type || "").toLowerCase().replace("?", "");
+  const t = f.name === "exchange_rate" ? "decimal" : String(f.type || "").toLowerCase().replace("?", ""); // ty gia hang mua tra lai: tai lieu ghi nham Int
   // Tai lieu ghi nham kieu: account_object_code (phieu thu) la Guid, refno_finance (ban hang) la Long, trong khi body mau cua MISA ghi ma va so chung tu dang chu.
   if ((/^guid/.test(t) && !/_id$/.test(f.name) && f.name !== "org_refid") || (/^long/.test(t) && /refno/.test(f.name))) return null;
   if (/^guid/.test(t)) return GUID.test(String(v)) ? null : `không phải GUID hợp lệ (${String(v).slice(0, 40)})`;
