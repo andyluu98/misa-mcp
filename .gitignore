@@ -17,3 +17,9 @@ tmp/
 .claude/
 .vscode/
 coverage/
+
+# Du lieu cua che do may chu (nhan vien, nhat ky, phien dang nhap)
+du-lieu/
+nhan-vien.json
+vai-tro.json
+phien-dang-nhap.json

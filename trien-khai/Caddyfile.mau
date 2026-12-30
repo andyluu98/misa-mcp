@@ -1,0 +1,22 @@
+# misa-mcp: Caddy tự xin và gia hạn chứng chỉ HTTPS, chuyển yêu cầu vào dịch vụ chạy nội bộ.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+		max_header_size 32KB
+	}
+}
+
+misa.congty.vn {
+	request_body {
+		max_size 4MB
+	}
+	header -Server
+	reverse_proxy 127.0.0.1:8790 {
+		# Kết quả của Claude trả về theo dòng, không gom lại.
+		flush_interval -1
+	}
+}

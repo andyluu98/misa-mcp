@@ -2,6 +2,8 @@
 // MCP server cho Open API cua MISA: AMIS Ke toan, meInvoice, Xu ly hoa don, AMIS CRM, MISA ASP, eSign, WeSign.
 import fs from "node:fs";
 import crypto from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -10,6 +12,13 @@ import { request, deepUnwrap, mask } from "./http.js";
 import * as auth from "./auth.js";
 import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore } from "./amiskt-guard.js";
 import { validateAmisktWrite } from "./amiskt-validate.js";
+import { PermissionError, hidePrices } from "./permissions.js";
+import { summarizeWrite } from "./audit.js";
+
+// Ngu canh cua lenh dang chay: { server, principal, audit, extra, log }. Che do may ca nhan (stdio): principal = undefined.
+const calls = new AsyncLocalStorage();
+const srv = () => calls.getStore().server;
+const who = () => calls.getStore()?.principal;
 
 // Kiem tra truong bat buoc theo tai lieu MISA, hien trong ban xem truoc de nguoi dung sua truoc khi gui.
 // CHUA chan lenh ghi: cac luat lay tu tai lieu, chua duoc doi chieu het voi phan hoi that cua AMIS
@@ -99,6 +108,16 @@ function classifyFree(code, method, np) {
   if (method !== "POST") return false;
   const list = routes.get(`${code}|POST|${np.toLowerCase()}`);
   return !!list && list.length > 0 && list.every((e) => e.read);
+}
+
+// Kiem quyen theo duong dan that (da dien tham so) va body that. Khong co principal (may ca nhan) => bo qua.
+function checkPermission({ code, m, filled, endpoint, read, body }) {
+  const p = who();
+  if (!p) return;
+  const matches = [...byId.values()].filter((e) => e.product === code && String(e.method).toUpperCase() === m && segMatch(segsOf(e.path), segsOf(filled)));
+  if (endpoint && !matches.includes(endpoint)) matches.push(endpoint);
+  // Cung mot duong dan that co the trung nhieu mau ("/x/{id}" va "/x/modified"): phai du quyen cho MOI mau trung.
+  p.authorize({ code, method: m, path: filled, matches, body, read });
 }
 
 // ---- Dien tham so duong dan (khong dung RegExp dong tu du lieu nguoi dung) ----
@@ -285,13 +304,14 @@ function text(obj) {
 
 // Doc danh muc AMIS Ke toan (dung cho lop bao ve ghi). Doc trang: skip/take.
 async function amisktReadDict(data_type, take = 200, skip = 0) {
-  const r = await callMisa({ product: "AMISKT", method: "POST", path: "/amiskt/v1/get_dictionary", body: { data_type, skip, take, last_sync_time: null, branch_id: null } });
+  // Lenh doc noi bo cua lop bao ve ghi (tim chi nhanh, doi chieu sau khi ghi): khong tinh vao quyen cua nhan vien.
+  const r = await callMisa({ product: "AMISKT", method: "POST", path: "/amiskt/v1/get_dictionary", body: { data_type, skip, take, last_sync_time: null, branch_id: null } }, { internal: true });
   const d = r.response?.Data;
   return Array.isArray(d) ? d : [];
 }
 
 // ---- Xac nhan bang nguoi that qua MCP elicitation (neu client ho tro) ----
-const canElicit = () => !!server.server.getClientCapabilities()?.elicitation;
+const canElicit = () => !!srv().server.getClientCapabilities()?.elicitation;
 const ELICIT_TIMEOUT_MS = 300000;
 const DECLINE_LOCK_MS = 600000; // sau khi nguoi dung tu choi: chan hoi lai cung noi dung 10 phut
 const declinedSpecs = new Map(); // specHash -> het han
@@ -400,8 +420,9 @@ function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes
 
 const SORTED = (o) => (o ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b))) : undefined);
 
-async function callMisa({ endpoint, product, method, path: rawPath, path_params, query, body, headers, confirm_token }) {
+async function callMisa({ endpoint, product, method, path: rawPath, path_params, query, body, headers, confirm_token }, { internal = false } = {}) {
   let code, m, tpl, read;
+  const audit = internal ? {} : calls.getStore().audit;
   if (endpoint) {
     code = endpoint.product;
     m = String(endpoint.method).toUpperCase();
@@ -428,6 +449,10 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   if (m === "POST" && (body === undefined || body === null) && !auth.isAuthPath(tpl)) body = {};
   const filledSync = fillSync(tpl, path_params);
   const guardPath = isAmisktWrite(code, tpl) ? tpl : filledSync;
+  Object.assign(audit, { san_pham: code, lenh: `${m} ${tpl}`, api: endpoint?.id, loai: read ? "xem" : "ghi" });
+  const permission = () => { if (!internal) checkPermission({ code, m, filled: filledSync, endpoint, read, body }); };
+  if (!read && who()) audit.noi_dung = summarizeWrite(body);
+  permission();
   const guarded = !read && isAmisktWrite(code, guardPath);
   let notes = [];
   let before;
@@ -441,7 +466,8 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     }
     if (guarded && Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON { org_company_code, voucher|dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
     if (guarded) ({ body, notes } = await prepareBody(guardPath, body, amisktReadDict));
-    const spec = { product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
+    // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
+    const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
     if (canElicit()) {
       // Client co elicitation: NGUOI THAT phai bam dong y; confirm_token do agent cung cap bi bo qua (tranh agent tu xac nhan).
@@ -454,7 +480,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
       try { message = humanSummary({ code, m, tpl, path_params, query, headers, body }, notes, validation); } catch (e) { return { executed: false, error: e?.message || String(e) }; }
       let res;
       try {
-        res = await server.server.elicitInput({ message, requestedSchema: { type: "object", properties: {} } }, { timeout: ELICIT_TIMEOUT_MS });
+        res = await srv().server.elicitInput({ message, requestedSchema: { type: "object", properties: {} } }, { timeout: ELICIT_TIMEOUT_MS, relatedRequestId: calls.getStore().extra?.requestId });
       } catch (e) {
         return { executed: false, error: `Không hỏi được người dùng qua giao diện xác nhận (${e?.message || e}). Lệnh KHÔNG được thực thi.` };
       }
@@ -491,9 +517,15 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const p = await fillPath(code, tpl, path_params);
   const qs = query && Object.keys(query).length ? "?" + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString() : "";
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
+  if (!read && who()) {
+    permission(); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay hoac doi vai tro
+    calls.getStore().log({ su_kien: "gui_lenh_ghi" }); // khong ghi duoc nhat ky thi khong gui
+  }
   // Chi lenh DOC moi duoc tu thu lai khi loi mang/429/5xx; lenh ghi khong bao gio tu gui lai (tranh trung).
   const res = await request(m, `${PRODUCTS[code].base}${p}${qs}`, { headers: H, body: m === "GET" ? undefined : body, retry: read });
-  const out = { product: code, method: m, path: p, http_status: res.status, response: deepUnwrap(res.data) };
+  const data = deepUnwrap(res.data);
+  audit.http = res.status;
+  const out = { product: code, method: m, path: p, http_status: res.status, response: !internal && who()?.hidesPrices(code) ? hidePrices(data) : data };
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng.";
@@ -514,14 +546,19 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
 }
 
 async function safe(fn) {
+  const { audit } = calls.getStore();
   try {
-    return text(await fn());
+    const v = await fn();
+    audit.ket_qua ??= v?.blocked ? "bi_chan_che_do_chi_doc" : v?.needs_confirmation ? "cho_xac_nhan" : v?.declined ? "nguoi_dung_tu_choi" : v?.outcome === "UNKNOWN" ? "khong_ro" : v?.error || v?.executed === false ? "khong_thuc_hien" : "da_goi";
+    return text(v);
   } catch (e) {
+    audit.ket_qua = e instanceof PermissionError ? "bi_chan" : "loi";
+    audit.ly_do = String(e?.message || e).slice(0, 300);
+    if (e instanceof PermissionError) return text({ error: e.message, denied: true, executed: false });
     return text({ error: e?.message || String(e), misa_response: e?.misa ? deepUnwrap(e.misa.data) : undefined });
   }
 }
 
-const server = new McpServer({ name: "misa-mcp", version: pkg.version });
 const Product = z.enum(CODES).describe("Mã sản phẩm MISA: " + CODES.map((c) => `${c} (${PRODUCTS[c].name})`).join("; "));
 const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 const Query = z.record(Scalar).optional().describe("Tham số truy vấn (?a=b): giá trị chuỗi/số/true-false");
@@ -532,8 +569,26 @@ const WRITE_FLOW = "Lệnh ghi cần MISA_ALLOW_WRITE=1. Nếu client hỗ trợ
 const ConfirmToken = z.string().max(200).optional().describe("Token nhận được ở bước xem trước của lệnh ghi; chỉ gửi sau khi người dùng đồng ý");
 const Confirm = z.boolean().optional().describe("Tham số CŨ (legacy), bị BỎ QUA hoàn toàn, không có tác dụng gì. Chỉ confirm_token mới cho phép ghi");
 
+// Tao mot MCP server. `principal` (users.js) = nhan vien dang goi o che do may chu; bo trong = chay tren may ca nhan, khong phan quyen.
+// `log(ban_ghi)` ghi nhat ky, nem loi neu khong ghi duoc.
+export function createServer({ principal, log = () => {} } = {}) {
+const mcp = new McpServer({ name: "misa-mcp", version: pkg.version });
+const server = {
+  tool: (name, description, schema, handler) => mcp.tool(name, description, schema, (args, extra) => {
+    const audit = { cong_cu: name };
+    const write = (more) => { if (principal) log({ nguoi: principal.id, ...audit, ...more }); };
+    return calls.run({ server: mcp, principal, audit, extra, log: write }, async () => {
+      const out = await handler(args, extra);
+      try { write({ su_kien: "ket_qua" }); } catch (e) { process.stderr.write(`[misa-mcp] KHÔNG ghi được nhật ký: ${e.message}\n`); }
+      return out;
+    });
+  }),
+};
+const need = (action, scope) => principal?.need(action, scope);
+
 server.tool("misa_status", "Xem sản phẩm MISA nào đã cấu hình đủ thông tin kết nối, chế độ ghi đang bật hay tắt, token nào đang có. Không hiện giá trị bí mật.", {}, async () => safe(async () => ({
   write_mode: allowWrite() ? "BẬT (mỗi lệnh ghi cần xem trước + confirm_token)" : "TẮT (chỉ đọc)",
+  nguoi_dung: principal?.describe(),
   products: Object.fromEntries(CODES.map((c) => {
     const s = configured(c);
     return [c, { name: PRODUCTS[c].name, endpoints: catalog.products[c]?.endpoints.length ?? 0, ready: s.ok, missing_env: s.missing }];
@@ -547,7 +602,9 @@ server.tool("misa_list_endpoints", "Liệt kê hoặc tìm API MISA theo từ kh
   limit: z.number().int().min(1).max(200).optional(),
 }, async ({ query, product, limit = 50 }) => safe(async () => {
   const words = [...new Set(norm(query).split(/[^a-z0-9]+/).filter(Boolean))];
+  principal?.user();
   const matched = [...byId.values()]
+    .filter((e) => !principal || principal.canSee(e))
     .filter((e) => !product || e.product === product)
     .filter((e) => { const t = searchText.get(e.id); return words.every((w) => wordHit(t, w)); });
   const list = matched.slice(0, limit).map((e) => ({ id: e.id, method: e.method, path: e.path, group: e.group, summary: e.summary, kind: kindOf(e), callable: e.callable ? undefined : false }));
@@ -559,6 +616,7 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
 }, async ({ id }) => safe(async () => {
   const e = byId.get(id);
   if (!e) return { error: `Không có endpoint ${id}` };
+  if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này.`);
   return { ...e, kind: kindOf(e) };
 }));
 
@@ -615,19 +673,20 @@ server.tool("meinvoice_verify_2fa", "meInvoice: nhập mã OTP khi tài khoản 
   flow: z.enum(["invoice", "invoiceweb", "receipt123"]).optional().describe("Luồng đang chờ OTP (mặc định theo token gần nhất)"),
   user_id: z.string().optional(),
   device_id: z.string().optional(),
-}, async (a) => safe(async () => deepUnwrap((await auth.meinvoiceVerify2fa(a)).data)));
+}, async (a) => safe(async () => { need("ghi", "hoa_don_phat_hanh"); return deepUnwrap((await auth.meinvoiceVerify2fa(a)).data); }));
 
 server.tool("esign_login", "eSign: đăng nhập bằng tài khoản trong cấu hình. Nếu MISA gửi OTP, gọi tiếp esign_verify_otp.", {}, async () =>
-  safe(async () => deepUnwrap((await auth.esignLogin()).data)));
+  safe(async () => { need("ghi", "ky_so"); return deepUnwrap((await auth.esignLogin()).data); }));
 
 server.tool("esign_verify_otp", "eSign: xác thực 2 lớp bằng mã OTP (otp_type 0 = SMS/email, 1 = ứng dụng).", {
   code: z.string().min(1).max(20),
   otp_type: z.union([z.literal(0), z.literal(1)]).optional(),
-}, async (a) => safe(async () => deepUnwrap((await auth.esignVerifyOtp(a)).data)));
+}, async (a) => safe(async () => { need("ghi", "ky_so"); return deepUnwrap((await auth.esignVerifyOtp(a)).data); }));
 
 server.tool("wesign_login_url", "WeSign: tạo link đăng nhập. Người dùng mở link, đăng nhập, lấy giá trị sid trên thanh địa chỉ sau khi chuyển hướng, rồi gọi wesign_set_sid trong vòng 1 phút.", {
   redirect_uri: z.string().url().refine((u) => u.startsWith("https://"), "redirect_uri phải là URL https").optional(),
 }, async ({ redirect_uri = "https://www.misa.vn" }) => safe(async () => {
+  need("ghi", "tai_lieu_ky");
   const allowed = new Set(["www.misa.vn", "misa.vn", "amisapp.misa.vn", ...String(env("WESIGN_REDIRECT_HOSTS", "")).split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
   const u = new URL(redirect_uri);
   if (u.protocol !== "https:" || u.username || u.password || !allowed.has(u.hostname.toLowerCase())) {
@@ -637,6 +696,11 @@ server.tool("wesign_login_url", "WeSign: tạo link đăng nhập. Người dùn
 }));
 
 server.tool("wesign_set_sid", "WeSign: đổi SID (sống 1 phút) lấy access token.", { sid: z.string().min(1).max(500) }, async ({ sid }) =>
-  safe(async () => deepUnwrap((await auth.wesignExchangeSid(sid)).data)));
+  safe(async () => { need("ghi", "tai_lieu_ky"); return deepUnwrap((await auth.wesignExchangeSid(sid)).data); }));
 
-await server.connect(new StdioServerTransport());
+return mcp;
+}
+
+// Chay truc tiep (node src/index.js, npx misa-mcp): che do may ca nhan qua stdio. Duoc import (http-server.js): khong tu chay.
+const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMain()) await createServer().connect(new StdioServerTransport());

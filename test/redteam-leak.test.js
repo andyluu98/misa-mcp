@@ -32,7 +32,10 @@ const okToken = () => ({ body: { Success: true, Data: JSON.stringify({ access_to
 
 // ---------------------------------------------------------------- stdout
 test("RL-1 ma nguon khong ghi stdout ngoai SDK (khong console.log/info/debug, process.stdout)", () => {
-  for (const f of fs.readdirSync(`${ROOT}/src`).filter((x) => x.endsWith(".js"))) {
+  // admin.js la lenh quan ly chay tay trong terminal (can in ra man hinh), khong phai tien trinh MCP: chi mien khi khong tep nao khac nap no.
+  const files = fs.readdirSync(`${ROOT}/src`).filter((x) => x.endsWith(".js"));
+  for (const f of files) assert.ok(!/admin\.js/.test(fs.readFileSync(`${ROOT}/src/${f}`, "utf8")), `${f}: khong duoc nap admin.js`);
+  for (const f of files.filter((x) => x !== "admin.js")) {
     const code = fs.readFileSync(`${ROOT}/src/${f}`, "utf8").split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join("\n");
     assert.ok(!/console\.(log|info|debug|dir|table|trace|warn|error)/.test(code), `${f}: console.*`);
     assert.ok(!/process\.stdout|fs\.writeSync\(\s*1\b|writeFileSync\(\s*["']\/dev\/stdout/.test(code), `${f}: ghi stdout truc tiep`);

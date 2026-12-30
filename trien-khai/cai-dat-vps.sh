@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Cài MISA MCP lên VPS Ubuntu 22.04 hoặc 24.04 (máy mới, dành riêng cho việc này).
+# Chạy từ thư mục mã nguồn:  sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
+# Chạy lại được nhiều lần: giữ nguyên tệp cấu hình, danh sách nhân viên và nhật ký đang có.
+set -euo pipefail
+
+DOMAIN="${1:-}"
+APP=/opt/misa-mcp
+ETC=/etc/misa-mcp
+DATA=/var/lib/misa-mcp
+USR=misa-mcp
+PORT=8790
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "Cần chạy bằng sudo."
+[[ "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "Thiếu hoặc sai tên miền. Ví dụ: sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn"
+. /etc/os-release
+[ "${ID:-}" = ubuntu ] && [[ "${VERSION_ID:-}" =~ ^(22|24)\.04$ ]] || die "Script này chỉ hỗ trợ Ubuntu 22.04 và 24.04 (máy đang là ${PRETTY_NAME:-không rõ})."
+[ -f "$SRC/src/http-server.js" ] || die "Không thấy mã nguồn. Chạy script từ thư mục misa-mcp đã tải về."
+[ "$SRC" != "$APP" ] || die "Đặt mã nguồn ở thư mục khác $APP rồi chạy lại."
+
+# Không đụng vào máy đang có trang web khác.
+if [ -s /etc/caddy/Caddyfile ] && ! grep -q "misa-mcp" /etc/caddy/Caddyfile && ! grep -q "^:80 {" /etc/caddy/Caddyfile; then
+  die "Máy này đã có trang web khác chạy bằng Caddy. Hãy dùng VPS riêng, hoặc tự thêm phần cấu hình trong trien-khai/Caddyfile.mau."
+fi
+for p in 80 443; do
+  if ss -ltnHp "sport = :$p" | grep -qv caddy; then die "Cổng $p đang được chương trình khác dùng. Hãy dùng VPS riêng cho MISA MCP."; fi
+done
+
+say "1/7 Cập nhật hệ thống và cài gói nền"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -yq ca-certificates curl gnupg ufw fail2ban python3-systemd unattended-upgrades debian-keyring debian-archive-keyring apt-transport-https
+
+say "2/7 Cài Node.js 22 và Caddy từ kho chính thức"
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource.gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg
+  echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  apt-get update -q && apt-get install -yq nodejs
+fi
+if ! command -v caddy >/dev/null; then
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -q && apt-get install -yq caddy
+fi
+
+say "3/7 Tạo tài khoản riêng và chép chương trình"
+id "$USR" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$USR"
+install -d -m 0755 -o root -g root "$APP"
+install -d -m 0750 -o root -g "$USR" "$ETC"
+install -d -m 0700 -o "$USR" -g "$USR" "$DATA"
+# Chương trình thuộc root: dịch vụ bị chiếm cũng không tự sửa được mã của mình.
+rm -rf "$APP/src.moi"
+cp -r "$SRC/src" "$APP/src.moi"
+install -m 0644 "$SRC/package.json" "$SRC/package-lock.json" "$SRC/LICENSE" "$APP/"
+( cd "$APP" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund )
+rm -rf "$APP/src" && mv "$APP/src.moi" "$APP/src"
+chown -R root:root "$APP" && chmod -R u=rwX,go=rX "$APP"
+
+say "4/7 Tạo tệp cấu hình"
+if [ ! -f "$ETC/misa.env" ]; then
+  { cat "$SRC/.env.example"
+    printf '\n# Chế độ máy chủ\nMISA_PUBLIC_URL=https://%s\nMISA_HOST=127.0.0.1\nMISA_PORT=%s\nMISA_DATA_DIR=%s\n' "$DOMAIN" "$PORT" "$DATA"
+  } > "$ETC/misa.env"
+else
+  grep -q "^MISA_PUBLIC_URL=https://$DOMAIN\$" "$ETC/misa.env" || echo "LƯU Ý: $ETC/misa.env đã có và khai báo tên miền khác. Kiểm lại dòng MISA_PUBLIC_URL."
+fi
+chown root:"$USR" "$ETC/misa.env" && chmod 0640 "$ETC/misa.env"
+
+cat > /usr/local/bin/misa-quan-ly <<SH
+#!/bin/sh
+# Lệnh quản lý chạy bằng tài khoản của dịch vụ, để tệp dữ liệu luôn đúng chủ.
+[ "\$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo: sudo misa-quan-ly ..." >&2; exit 1; }
+cd / && exec runuser -u $USR -- env MISA_ENV_FILE=$ETC/misa.env node $APP/src/admin.js "\$@"
+SH
+chmod 0755 /usr/local/bin/misa-quan-ly
+install -m 0755 "$SRC/trien-khai/kiem-tra-vps.sh" /usr/local/bin/misa-kiem-tra-vps
+
+cat > /etc/systemd/system/misa-mcp.service <<UNIT
+[Unit]
+Description=MISA MCP (nhieu nguoi dung, phan quyen)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$USR
+Group=$USR
+Environment=NODE_ENV=production
+Environment=MISA_ENV_FILE=$ETC/misa.env
+ExecStart=/usr/bin/node $APP/src/http-server.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+MemoryMax=768M
+TasksMax=128
+LimitNOFILE=8192
+# Nhốt dịch vụ: chỉ ghi được vào thư mục dữ liệu, không nâng quyền, không thấy thư mục nhà của người khác.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+say "5/7 Cấu hình HTTPS tự động (Caddy)"
+[ -f /etc/caddy/Caddyfile ] && ! grep -q "misa-mcp" /etc/caddy/Caddyfile && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.goc-$(date +%y%m%d-%H%M%S)"
+sed "s/misa\.congty\.vn/$DOMAIN/; s/127\.0\.0\.1:8790/127.0.0.1:$PORT/" "$SRC/trien-khai/Caddyfile.mau" > /etc/caddy/Caddyfile
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Tệp Caddyfile không hợp lệ."
+
+say "6/7 Bảo vệ máy: tường lửa, chống dò mật khẩu, tự vá lỗi"
+SSH_PORTS="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -u)"
+for p in ${SSH_PORTS:-22}; do ufw limit "$p/tcp" >/dev/null; done
+ufw allow 80/tcp >/dev/null && ufw allow 443 >/dev/null
+ufw default deny incoming >/dev/null && ufw default allow outgoing >/dev/null
+ufw --force enable >/dev/null
+cat > /etc/fail2ban/jail.d/misa-mcp.conf <<JAIL
+[sshd]
+enabled = true
+backend = systemd
+port = $(echo ${SSH_PORTS:-22} | tr ' ' ',')
+maxretry = 5
+findtime = 10m
+bantime = 1h
+JAIL
+systemctl enable --now fail2ban >/dev/null 2>&1; systemctl restart fail2ban
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+
+# Chỉ tắt đăng nhập SSH bằng mật khẩu khi chắc chắn đã có người vào được bằng khóa; nếu không sẽ tự khóa mình ở ngoài.
+LOGIN_USER="${SUDO_USER:-root}"
+LOGIN_HOME="$(getent passwd "$LOGIN_USER" | cut -d: -f6)"
+if [ -s "$LOGIN_HOME/.ssh/authorized_keys" ]; then
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' > /etc/ssh/sshd_config.d/00-misa-mcp.conf
+  if sshd -t; then systemctl try-reload-or-restart ssh || true; else rm -f /etc/ssh/sshd_config.d/00-misa-mcp.conf; echo "LƯU Ý: không tắt được đăng nhập SSH bằng mật khẩu, giữ nguyên như cũ."; fi
+else
+  echo "LƯU Ý: tài khoản $LOGIN_USER chưa có khóa SSH nên script CHƯA tắt đăng nhập bằng mật khẩu. Xem mục 'Khóa SSH' trong hướng dẫn, sau đó chạy lại script này."
+fi
+
+say "7/7 Khởi động dịch vụ"
+systemctl daemon-reload
+systemctl enable misa-mcp >/dev/null 2>&1
+systemctl restart misa-mcp
+systemctl enable caddy >/dev/null 2>&1; systemctl restart caddy
+sleep 3
+systemctl is-active --quiet misa-mcp || { journalctl -u misa-mcp -n 20 --no-pager; die "Dịch vụ không khởi động được, xem thông báo ở trên."; }
+
+cat <<DONE
+
+Đã cài xong. Việc cần làm tiếp:
+  1. Điền mã kết nối MISA:        sudo nano $ETC/misa.env
+     rồi khởi động lại:           sudo systemctl restart misa-mcp
+  2. Thêm nhân viên:              sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien
+  3. Tự kiểm tra an toàn:         sudo misa-kiem-tra-vps
+Địa chỉ nhân viên dán vào Claude:  https://$DOMAIN/mcp
+DONE
