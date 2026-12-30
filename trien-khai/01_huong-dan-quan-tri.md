@@ -20,13 +20,13 @@ Lệnh ngoài quyền bị chặn ngay tại máy chủ của doanh nghiệp, kh
 
 | Hạng mục | Yêu cầu |
 |---|---|
-| VPS | Ubuntu 22.04 hoặc 24.04, từ 1 vCPU, 1 GB RAM, 20 GB ổ đĩa; máy dành riêng, không chạy trang web khác |
+| VPS | Ubuntu 22.04 hoặc 24.04, từ 1 vCPU, 1 GB RAM, 20 GB ổ đĩa; máy dành riêng, không chạy trang web khác. Khi phục vụ nhiều công ty, xem dung lượng RAM tại mục 12 |
 | Tên miền | Một tên miền phụ, ví dụ `misa.congty.vn`, có bản ghi A trỏ về địa chỉ IP của VPS |
 | Cổng mạng | Mở cổng 80 và 443 tại trang quản lý của nhà cung cấp VPS |
 | Khóa SSH | Đăng nhập VPS bằng khóa SSH (mục 3) |
 | MISA | Ứng dụng tích hợp đã được phê duyệt trên developer.misa.vn và mã kết nối của doanh nghiệp (mục 5 của [README](../README.md)) |
 
-Một máy chủ phục vụ một doanh nghiệp. Khi triển khai cho nhiều doanh nghiệp, sử dụng VPS riêng cho từng doanh nghiệp để dữ liệu kế toán không nằm chung một nơi.
+Một máy chủ phục vụ được một hoặc nhiều công ty (nhiều mã số thuế) dưới cùng một đơn vị quản trị; mỗi công ty có tên miền, tài khoản hệ thống, cấu hình và dữ liệu tách riêng (mục 12). Người có quyền `sudo` trên máy chủ đọc được dữ liệu của mọi công ty trên máy đó. Vì vậy, các doanh nghiệp không cùng đơn vị quản trị cần sử dụng VPS riêng.
 
 ## 3. Khóa SSH
 
@@ -80,6 +80,8 @@ sudo misa-kiem-tra-vps
 ```
 
 Chỉ đưa vào sử dụng khi không còn dòng `CHƯA ĐẠT`.
+
+Các lệnh trong mục 4 đến mục 11 viết cho máy chủ có một công ty. Khi máy chủ có từ hai công ty, thêm `--cong-ty <mã công ty>` ngay sau `misa-quan-ly` và thay tên dịch vụ, đường dẫn theo bảng tại mục 12.
 
 ## 5. Quản lý nhân viên
 
@@ -184,7 +186,7 @@ Khi cấp quyền và khi chạy `kiem-tra`, hệ thống cảnh báo trường 
 - MISA không có API đọc lại chứng từ đã ghi, nên không thể cấp quyền "xem chứng từ".
 - Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 8.
 - Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh. Hóa đơn điện tử meInvoice không thuộc phạm vi ẩn giá; tệp hóa đơn đầu vào (PDF, ZIP) bị chặn tải với vai trò ẩn giá.
-- Mỗi máy chủ phục vụ một pháp nhân. Nhóm công ty có nhiều mã số thuế cần mỗi pháp nhân một máy chủ và một tên miền.
+- Danh sách nhân viên, vai trò và nhật ký tách riêng theo từng công ty. Người làm việc cho hai công ty có hai mã cá nhân; khóa ở một công ty không khóa ở công ty còn lại (mục 12).
 - Ký số eSign và tài liệu WeSign chưa hỗ trợ ở chế độ nhiều người dùng: phiên đăng nhập dùng chung cho cả công ty nên không phân biệt được người ký.
 
 ## 7. Bật quyền ghi dữ liệu
@@ -237,7 +239,8 @@ Không có hệ thống nào an toàn tuyệt đối. Ba điểm doanh nghiệp 
 | Nghi ngờ mã cá nhân bị lộ | `cap-lai-ma` cho người đó, sau đó xem `nhat-ky --nguoi nv001` của hôm nay và thêm `--ngay 2027-01-15` cho từng ngày trước đó |
 | Nghi ngờ máy chủ hoặc mã MISA bị lộ | `ngat-tat-ca`; quản trị viên đổi mã kết nối trong AMIS Kế toán; cập nhật `misa.env`; khởi động lại rồi `mo-tat-ca` |
 | Dịch vụ không chạy | `sudo journalctl -u misa-mcp -n 50` |
-| Bản cập nhật gây lỗi | `sudo mv /opt/misa-mcp /opt/misa-mcp.loi`, `sudo mv /opt/misa-mcp.cu /opt/misa-mcp`, `sudo systemctl restart misa-mcp` |
+| Bản cập nhật không khởi động được | Script tự quay về bản trước cho mọi công ty và giữ bản lỗi tại `/opt/misa-mcp.hong` |
+| Bản cập nhật khởi động được nhưng phát sinh lỗi khi sử dụng | `sudo mv /opt/misa-mcp /opt/misa-mcp.loi`, `sudo mv /opt/misa-mcp.cu /opt/misa-mcp`, sau đó khởi động lại dịch vụ của mọi công ty, ví dụ `sudo systemctl restart misa-mcp misa-mcp-congtyb` |
 | Script cài đặt bị ngắt giữa chừng | `sudo dpkg --configure -a`, sau đó chạy lại script |
 | Không truy cập được địa chỉ | Kiểm tra bản ghi tên miền, cổng 80 và 443 tại nhà cung cấp VPS, `sudo journalctl -u caddy -n 50` |
 
@@ -251,9 +254,9 @@ git pull
 sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
 ```
 
-Script thử bản mới với danh sách nhân viên và vai trò đang dùng trước khi thay; không tương thích thì dừng lại và bản cũ tiếp tục chạy. Sau khi cập nhật, chạy `vai-tro` để xem vai trò nào được xem tất cả: vai trò đó tự động xem được nghiệp vụ mới.
+Mã chương trình dùng chung cho mọi công ty trên máy: chạy script cho một công ty bất kỳ sẽ cập nhật cho tất cả. Script thử bản mới với danh sách nhân viên và vai trò của từng công ty trước khi thay; không tương thích với một công ty thì dừng lại và bản cũ tiếp tục chạy cho mọi công ty. Sau khi thay, script khởi động lại và kiểm tra lần lượt từng công ty; bản mới không khởi động được thì tự quay về bản trước. Sau khi cập nhật, chạy `vai-tro` để xem vai trò nào được xem tất cả: vai trò đó tự động xem được nghiệp vụ mới.
 
-Đổi tên miền: trỏ bản ghi DNS của tên miền mới về máy chủ rồi chạy lại script với tên miền mới. Nhân viên gỡ connector cũ và thêm lại bằng địa chỉ mới.
+Đổi tên miền: trỏ bản ghi DNS của tên miền mới về máy chủ rồi chạy lại script với tên miền mới. Script thông báo việc đổi tên miền và chờ 10 giây để người quản trị có thể dừng lại; khi mục đích là thêm công ty, cần ghi kèm `--cong-ty` (mục 12). Nhân viên gỡ connector cũ và thêm lại bằng địa chỉ mới.
 
 Sao lưu và khôi phục (dùng chung cho trường hợp chuyển sang VPS khác):
 
@@ -285,3 +288,151 @@ Dữ liệu khôi phục quay về đúng thời điểm sao lưu: người bị
 Giám sát: gắn địa chỉ `https://misa.congty.vn/healthz` vào dịch vụ giám sát. Địa chỉ này trả về mã 200 khi hoạt động bình thường, 503 khi tệp nhân viên hoặc vai trò bị hỏng. Kiểm tra dung lượng đĩa hằng tháng bằng `misa-kiem-tra-vps`: khi ổ đĩa hết dung lượng, hệ thống ngừng nhận lệnh ghi và nhân viên không gia hạn được phiên đăng nhập.
 
 Quản trị thứ hai: tạo tài khoản riêng trên VPS với khóa SSH riêng và quyền `sudo`, không dùng chung tài khoản. Lệnh quản lý ghi tên tài khoản thực hiện vào `lich-su-quyen`.
+
+## 12. Phục vụ nhiều công ty trên một máy chủ
+
+### Mô hình
+
+```mermaid
+flowchart LR
+  A[Nhân viên công ty A] -->|misa.congty.vn| C[Caddy: HTTPS]
+  B[Nhân viên công ty B] -->|misa-b.congty.vn| C
+  subgraph M[Một VPS]
+    C --> D[Dịch vụ misa-mcp]
+    C --> E[Dịch vụ misa-mcp-congtyb]
+    D --- F[(Cấu hình, nhân viên, nhật ký của công ty A)]
+    E --- G[(Cấu hình, nhân viên, nhật ký của công ty B)]
+  end
+  D -->|Mã kết nối của A| H[Open API của MISA]
+  E -->|Mã kết nối của B| H
+```
+
+Mỗi công ty chạy bằng một tài khoản hệ thống riêng, không đọc được tệp của công ty khác. Mã cá nhân, phiên đăng nhập và quyền của công ty này không có giá trị tại công ty kia, kể cả khi hai người cùng mang mã nhân viên `nv001`.
+
+| Thành phần | Công ty cài đầu tiên | Công ty thêm sau, ví dụ mã `congtyb` |
+|---|---|---|
+| Mã dùng với `--cong-ty` | `mac-dinh` | `congtyb` |
+| Tệp cấu hình | `/etc/misa-mcp/misa.env` | `/etc/misa-mcp-congtyb/misa.env` |
+| Nhân viên, vai trò, nhật ký | `/var/lib/misa-mcp` | `/var/lib/misa-mcp-congtyb` |
+| Dịch vụ và tài khoản hệ thống | `misa-mcp` | `misa-mcp-congtyb` |
+| Cổng nội bộ | 8790 | Script tự chọn từ 8791, giữ nguyên khi chạy lại |
+| Chương trình | `/opt/misa-mcp` (dùng chung) | `/opt/misa-mcp` (dùng chung) |
+
+### Dung lượng RAM
+
+Theo số đo thực tế, mỗi công ty sử dụng 60 đến 100 MB RAM:
+
+| Số công ty | RAM cho các dịch vụ MISA MCP |
+|---|---|
+| 1 | 60 đến 100 MB |
+| 2 | 120 đến 200 MB |
+| 3 | 180 đến 300 MB |
+| 5 | 300 đến 500 MB |
+
+Các dòng từ hai công ty trở lên được tính bằng số công ty nhân với số đo của một công ty, chưa gồm hệ điều hành, Caddy và phần bộ nhớ dùng khi cài bản cập nhật. Mức trần 768 MB áp dụng cho từng công ty là giới hạn chặn sự cố, không phải bộ nhớ giữ trước. Kiểm tra RAM còn trống bằng `free -m` trước khi thêm công ty; cột `available` cần lớn hơn 300 MB (mức khuyến nghị, chưa đo tải).
+
+### Thêm một công ty
+
+1. Tạo bản ghi A cho tên miền phụ mới, ví dụ `misa-b.congty.vn`, trỏ về địa chỉ IP của VPS.
+2. Chọn mã công ty: chữ thường không dấu và số, từ 2 đến 20 ký tự, ví dụ `congtyb` hoặc mã số thuế.
+3. Chạy script kèm mã công ty:
+
+```bash
+cd misa-mcp
+sudo bash trien-khai/cai-dat-vps.sh misa-b.congty.vn --cong-ty congtyb
+```
+
+4. Khai báo thông tin kết nối MISA của công ty mới, khởi động lại và thử kết nối:
+
+```bash
+sudo nano /etc/misa-mcp-congtyb/misa.env
+sudo systemctl restart misa-mcp-congtyb
+sudo misa-quan-ly --cong-ty congtyb thu-ket-noi
+```
+
+Đối chiếu tên công ty và mã số thuế trong kết quả `thu-ket-noi` với công ty đang khai báo. Không chép nguyên tệp `misa.env` của công ty khác: nhân viên công ty này sẽ đọc được sổ sách của công ty kia. ClientID có thể dùng chung cho nhiều mã số thuế; mã kết nối do từng công ty cấp riêng.
+
+5. Thêm nhân viên, sau đó kiểm tra toàn bộ máy chủ:
+
+```bash
+sudo misa-quan-ly --cong-ty congtyb them "Nguyễn Văn A" --vai-tro ke-toan-vien
+sudo misa-kiem-tra-vps
+```
+
+Công ty mới bắt đầu với vai trò mẫu và ở chế độ chỉ xem. Vai trò đã sửa ở công ty khác không tự áp dụng; khi cần dùng lại, thực hiện:
+
+```bash
+sudo misa-quan-ly --cong-ty mac-dinh xuat-vai-tro > vai-tro.json
+sudo misa-quan-ly --cong-ty congtyb ap-dung-vai-tro < vai-tro.json
+sudo misa-quan-ly --cong-ty congtyb ap-dung-vai-tro --xac-nhan < vai-tro.json
+```
+
+### Quản lý đúng công ty
+
+```bash
+sudo misa-quan-ly cong-ty
+sudo misa-quan-ly --cong-ty congtyb ds
+sudo misa-quan-ly --cong-ty congtyb khoa nv001
+```
+
+Lệnh thứ nhất liệt kê các công ty, tên miền và trạng thái. Khi máy có từ hai công ty, lệnh không ghi `--cong-ty` bị từ chối và không thay đổi dữ liệu. Tên công ty đang thao tác hiển thị ở dòng đầu; các lệnh xuất ra tệp không bị ảnh hưởng bởi dòng này.
+
+Lệnh `ngat-tat-ca` chỉ ngắt công ty được chọn. Khi nghi ngờ cả máy chủ bị xâm nhập, chạy lệnh này cho từng công ty và đổi mã kết nối MISA của tất cả các công ty.
+
+### Người làm việc cho hai công ty
+
+Cấp cho người đó một mã cá nhân tại mỗi công ty:
+
+```bash
+sudo misa-quan-ly --cong-ty mac-dinh them "Trần Thị B" --vai-tro ke-toan-vien
+sudo misa-quan-ly --cong-ty congtyb them "Trần Thị B" --vai-tro ke-toan-vien
+```
+
+Trong Claude, người dùng thêm hai connector, mỗi connector một địa chỉ và một mã:
+
+| Tên connector (ví dụ) | Địa chỉ | Mã cá nhân |
+|---|---|---|
+| MISA Công ty A | `https://misa.congty.vn/mcp` | Mã do công ty A cấp |
+| MISA Công ty B | `https://misa-b.congty.vn/mcp` | Mã do công ty B cấp |
+
+Đặt tên connector theo tên công ty. Trong mỗi cuộc trò chuyện chỉ bật connector của công ty đang làm việc, đặc biệt khi ghi dữ liệu, để tránh ghi nhầm chứng từ sang công ty khác. Tài khoản Claude miễn phí chỉ thêm được một connector tùy chỉnh ([tài liệu Claude](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), tra ngày 30/12/2026); người làm hai công ty cần gói trả phí.
+
+Với Claude Code, đặt hai tên khác nhau:
+
+```bash
+claude mcp add --transport http misa-congty-a https://misa.congty.vn/mcp
+claude mcp add --transport http misa-congty-b https://misa-b.congty.vn/mcp
+```
+
+Khi người này nghỉ việc, khóa mã tại từng công ty.
+
+### Ngừng phục vụ một công ty
+
+```bash
+sudo systemctl disable --now misa-mcp-congtyb
+```
+
+Dịch vụ dừng ngay và không tự khởi động lại; cấu hình, danh sách nhân viên và nhật ký được giữ nguyên. Các lần cập nhật sau không khởi động lại công ty đã ngừng. Để gỡ tên miền của công ty này khỏi Caddy, chạy lại script cho một công ty đang hoạt động. Để phục vụ trở lại, chạy script với tên miền và mã của công ty đó. Khi ngừng hẳn, quản trị viên thu hồi mã kết nối trong phần mềm MISA của công ty.
+
+Việc lưu trữ hoặc hủy dữ liệu của công ty đã ngừng do doanh nghiệp quyết định theo quy định lưu trữ chứng từ; bộ cài không kèm lệnh xóa.
+
+### Sao lưu và khôi phục từng công ty
+
+```bash
+sudo tar -czf - -C / etc/misa-mcp-congtyb var/lib/misa-mcp-congtyb | gpg --symmetric --output misa-mcp-congtyb_$(date +%y%m%d).tgz.gpg
+```
+
+Sao lưu mỗi công ty một tệp với mật khẩu riêng để có thể bàn giao dữ liệu của một công ty mà không kèm dữ liệu của công ty khác. Khôi phục trên máy đã chạy script cho công ty đó:
+
+```bash
+sudo systemctl stop misa-mcp-congtyb
+sudo mv /var/lib/misa-mcp-congtyb /var/lib/misa-mcp-congtyb.truoc-khoi-phuc
+gpg --decrypt misa-mcp-congtyb_270115.tgz.gpg | sudo tar -xzf - -C /
+sudo chown -R misa-mcp-congtyb:misa-mcp-congtyb /var/lib/misa-mcp-congtyb
+sudo bash trien-khai/cai-dat-vps.sh misa-b.congty.vn --cong-ty congtyb
+sudo misa-kiem-tra-vps
+```
+
+Khi cổng nội bộ trong bản sao lưu trùng với công ty khác trên máy mới, script tự cấp cổng khác. Các lưu ý về thời điểm khôi phục tại mục 11 áp dụng cho từng công ty.
+
+Giám sát: gắn địa chỉ `/healthz` của từng tên miền vào dịch vụ giám sát.
