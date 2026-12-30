@@ -24,7 +24,7 @@ export function crmReply(url, body, method) {
   const all = res === "Stocks" ? (sub === "product_ledger" ? crm.ledger.filter(([k]) => !crm.ledgerFilter || !q.stockID || k.id === q.stockID).map(([, r]) => r) : crm.stocks) : crm.rows[res] || [{ product_code: "SP", default_stock: `${SECRET}-kho` }];
   if (sub === "id" || sub === "code") {
     if (crm.one) return crm.one(all, q);
-    const key = sub === "id" ? "id" : res === "Stocks" ? "stock_code" : RES[res][0], want = String(q.ids ?? q.code).split(",");
+    const key = sub === "id" ? "id" : res === "Stocks" ? "stock_code" : RES[res]?.[0] ?? "product_code", want = String(q.ids ?? q.code).split(",");
     return crm.wrap(all.filter((r) => want.includes(String(r[key]))));
   }
   const page = Number(q.page) - crm.firstPage, size = Math.min(Number(q.pageSize || 10), 100);

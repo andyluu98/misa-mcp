@@ -18,6 +18,8 @@ export async function startStub() {
     req.on("end", () => {
       hits.push({ method: req.method, url: req.url, headers: req.headers, body });
       res.setHeader("Content-Type", "application/json");
+      const full = stub.full?.(req, body); // { status, json | text }: tu quyet ca ma HTTP, ke ca API lay token
+      if (full) { res.statusCode = full.status || 200; return res.end(full.text ?? JSON.stringify(full.json)); }
       if (/\/token$/.test(req.url)) {
         res.end(JSON.stringify({ Success: true, Data: JSON.stringify({ access_token: "stub-token-value-1234567890", expired_time: new Date(Date.now() + 3600e3).toISOString() }) }));
       } else {

@@ -10,6 +10,7 @@ import { UserStore, dataDir, vnDay, strangeKeys } from "./users.js";
 import { DEFAULT_ROLES, SCOPES, ACTION_IDS, ACTION_NAMES, isScope, isSensitive, hasApi, roleAllows, roleWarnings, activeGrants, effectiveRole, parseRoles } from "./permissions.js";
 import { LIMIT_PRODUCTS, OPENABLE, validLimit, limitLabel, limitText, limitAllows, limitedScopes, widens } from "./limits.js";
 import { crmStockId, sameName } from "./limits-crm.js";
+import { checkCrm, checkAsp } from "./connect-check.js";
 import { AuditLog } from "./audit.js";
 import { serverConfig } from "./http-server.js";
 
@@ -223,6 +224,8 @@ async function tryConnections() {
         out(`               ${x.ten}: ${x.loi || (!x.dong ? "chưa có dòng nào để kiểm" : `${x.co}/${x.dong} dòng đầu có owner_name (người phụ trách)${x.co < x.dong ? "; dòng thiếu sẽ không hiện với người bị giới hạn --phu-trach" : ""}`)}`);
         if (x.chu.length) out(`                 Tên thấy được, dùng đúng từng chữ cho --phu-trach: ${x.chu.slice(0, 50).map((y) => `"${clean(y)}"`).join(", ")}${x.chu.length > 50 ? ", ..." : ""}`);
       }
+      const check = { AMISCRM: checkCrm, ASP: checkAsp }[code];
+      if (check) { out(`               Đối chiếu tài liệu với dữ liệu thật (chỉ đọc, không in dữ liệu khách hàng):`); for (const l of (await check(readEndpoint)).dong) out(`               ${clean(l)}`); }
     } catch (e) { bad++; out(`HỎNG           ${p.name}: ${clean(e.message).slice(0, 400)}`); }
   }
   if (!any) out("\nChưa có sản phẩm nào để thử. Điền thông tin kết nối vào tệp cấu hình trước.");
