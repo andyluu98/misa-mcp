@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { env, allowWrite, PRODUCTS, configured, REPO_ROOT } from "./config.js";
 import { UserStore, dataDir, vnDay } from "./users.js";
 import { DEFAULT_ROLES, SCOPES, ACTION_IDS, ACTION_NAMES, isScope, isSensitive, hasApi, roleAllows, roleWarnings, activeGrants, effectiveRole, parseRoles } from "./permissions.js";
+import { LIMIT_PRODUCTS, validLimit, limitLabel, limitText, limitAllows, limitedScopes, widens } from "./limits.js";
 import { AuditLog } from "./audit.js";
 import { serverConfig } from "./http-server.js";
 
@@ -18,7 +19,7 @@ NHÂN VIÊN
   them-tu-tep < ds.csv > ma.csv                        Thêm cả danh sách. Mỗi dòng: họ tên,mã vai trò[,số ngày]
   ds                                                   Danh sách nhân viên
   xem <mã nhân viên>                                   Người này được làm gì, quyền từ đâu, đến ngày nào
-  doi-vai-tro <mã nhân viên> <mã vai trò>              Đổi vai trò, có hiệu lực ngay (bỏ các quyền thêm cũ)
+  doi-vai-tro <mã nhân viên> <mã vai trò>              Đổi vai trò, có hiệu lực ngay (bỏ quyền thêm cũ, giữ giới hạn kho)
   doi-ten <mã nhân viên> "<họ tên mới>"
   gia-han <mã nhân viên> --ngay 365                    Gia hạn tính từ hôm nay, giữ nguyên mã cá nhân
   khoa <mã nhân viên>                                  Khóa ngay, ngắt mọi kết nối đang mở
@@ -29,6 +30,13 @@ QUYỀN THÊM CHO RIÊNG MỘT NGƯỜI (luôn có hạn, tự hết)
   cap-quyen <mã nhân viên> <xem|ghi|xoa> <nghiệp vụ> --ngay 7 [--ly-do "..."] [--xac-nhan]
   thu-quyen <mã nhân viên> [<xem|ghi|xoa> <nghiệp vụ>] Thu một quyền thêm, hoặc tất cả
   quyen-them                                           Ai đang có quyền thêm
+
+GIỚI HẠN THEO KHO, CHI NHÁNH CHO TỪNG NGƯỜI (tra kho, chi nhánh thật từ MISA)
+  kho                                                  Danh sách kho và chi nhánh trên MISA
+  gioi-han <mã nhân viên> --kho KHO_A,KHO_B [--chi-nhanh <mã hoặc id>] [--xac-nhan]
+      Người này chỉ xem hàng hóa, tồn kho và lập phiếu kho trong các kho đã nêu; mọi chức năng khác bị chặn.
+      Công nợ chỉ xem được khi có --chi-nhanh. Mở rộng giới hạn đang có thì cần --xac-nhan
+  bo-gioi-han <mã nhân viên> --xac-nhan                Bỏ giới hạn, quay về đủ quyền của vai trò
 
 VAI TRÒ (nhóm nhân sự). Không có --xac-nhan thì chỉ xem trước, chưa đổi gì
   vai-tro [<mã vai trò>]                               Xem các vai trò và quyền
@@ -158,6 +166,9 @@ export function selfCheck(store) {
     if (ending.length) r.push(["canh_bao", `Quyền thêm hết hạn trong 7 ngày: ${ending.map(({ u, g }) => `${u.id} ${g.hanh_dong} ${g.nghiep_vu}`).join("; ")}`]);
     const broken = active.filter((u) => u.quyen_them !== undefined && (!Array.isArray(u.quyen_them) || u.quyen_them.some((g) => !g || !Number.isFinite(Date.parse(g.het_han)) || !ACTION_IDS.includes(g.hanh_dong) || !isScope(g.nghiep_vu))));
     if (broken.length) r.push(["loi", `Quyền thêm ghi sai nên không có hiệu lực: ${broken.map((u) => u.id).join(", ")}. Chạy thu-quyen rồi cấp lại.`]);
+    const limited = active.filter((u) => limitLabel(u)), hong = limited.filter((u) => !validLimit(u.gioi_han));
+    if (limited.length > hong.length) r.push(["dat", `${limited.length - hong.length} người bị giới hạn theo kho, chi nhánh (xem: ds)`]);
+    if (hong.length) r.push(["loi", `Giới hạn kho, chi nhánh ghi sai nên người này đang bị chặn: ${hong.map((u) => u.id).join(", ")}. Đặt lại bằng lệnh gioi-han.`]);
     for (const [id, x] of Object.entries(store.roles())) if (active.some((u) => u.vai_tro === id)) for (const w of roleWarnings(x)) r.push(["canh_bao", `Vai trò ${id}: ${w}`]);
   } catch (e) { r.push(["loi", `Kho nhân viên: ${e.message}`]); }
   if (process.platform !== "win32") {
@@ -205,6 +216,50 @@ async function tryConnections() {
   return bad || !any ? 1 : 0;
 }
 
+// ---- Kho va chi nhanh that tren MISA, de dat gioi han ----
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+async function misaPlaces() {
+  const san_pham = LIMIT_PRODUCTS.find((c) => configured(c).ok);
+  if (!san_pham) throw new Error("Chưa cấu hình AMIS Kế toán hoặc MISA ASP nên không tra được kho, chi nhánh.");
+  const { readEndpoint } = await import("./index.js");
+  // Doc toi khi MISA khong tra them dong moi: khong dua vao so dong moi trang vi MISA co the tra it hon so yeu cau.
+  const readAll = async (id, data_type, ten, keyOf) => {
+    const seen = new Map();
+    for (let skip = 0, page = 0; page < 100; page++) {
+      const res = await readEndpoint(id, { body: { data_type, skip, take: 200, last_sync_time: null, branch_id: null } }), d = res.response;
+      const rows = d?.Data ?? [];
+      if (res.http_status !== 200 || [false, "false"].includes(d?.Success) || !Array.isArray(rows)) throw new Error(`Không đọc được danh mục ${ten} từ MISA (HTTP ${res.http_status}): ${clean(d?.ErrorMessage || d?._error || "dữ liệu không đúng dạng").slice(0, 300)}`);
+      const before = seen.size;
+      for (const x of rows) { const k = keyOf(x); if (k && !seen.has(String(k).toLowerCase())) seen.set(String(k).toLowerCase(), x); }
+      if (seen.size === before) return [...seen.values()];
+      skip += rows.length;
+    }
+    throw new Error(`Danh mục ${ten} quá dài, chưa đọc hết.`);
+  };
+  const [K, T] = san_pham === "ASP" ? ["ASP:4", "ASP:6"] : ["AMISKT:14", "AMISKT:11"];
+  const kho = (await readAll(K, 3, "kho", (x) => x?.stock_id)).map((x) => ({ id: String(x.stock_id), ma: String(x.stock_code ?? ""), ten: clean(x.stock_name).trim().slice(0, 200), chi_nhanh: x.branch_id ? String(x.branch_id) : "" }));
+  const org = (await readAll(T, 6, "cơ cấu tổ chức", (x) => x?.organization_unit_id || x?.branch_id)).filter((x) => x.branch_id);
+  // Phong ban cung mang branch_id cua chi nhanh chua no: lay dong cua chinh chi nhanh lam ten.
+  const chi_nhanh = [...new Set(org.map((x) => String(x.branch_id).toLowerCase()))].map((id) => {
+    const l = org.filter((x) => same(x.branch_id, id)), x = l.find((y) => same(y.organization_unit_id, id)) || l[0];
+    return { id: String(x.branch_id), ma: String(x.organization_unit_code ?? ""), ten: clean(x.organization_unit_name).trim().slice(0, 200) };
+  });
+  return { san_pham, kho, chi_nhanh };
+}
+// Tim theo id, ma viet dung, roi ma khong phan biet hoa thuong. Khong thay hoac khong chac thi tu choi, khong doan.
+function findPlaces(all, v, what) {
+  const errs = [], res = [];
+  for (const t of need(v, `giá trị của --${what === "kho" ? "kho" : "chi-nhanh"}`).split(",").map((x) => x.trim()).filter(Boolean)) {
+    const hit = [all.filter((p) => same(p.id, t)), all.filter((p) => p.ma === t), all.filter((p) => p.ma && same(p.ma, t))].find((l) => l.length) || [];
+    if (!hit.length) errs.push(`không có ${what} "${t}"`);
+    else if (hit.length > 1 || (hit[0].ma && all.filter((p) => same(p.ma, hit[0].ma)).length > 1)) errs.push(`mã "${hit[0].ma}" đang dùng cho nhiều ${what} trên MISA nên không phân biệt được`);
+    else if (!res.includes(hit[0])) res.push(hit[0]);
+  }
+  if (!errs.length && !res.length) errs.push(`chưa nêu ${what} nào`);
+  if (errs.length) throw new Error(`Chưa thay đổi gì: ${errs.join("; ")}. Xem danh sách bằng lệnh: kho.`);
+  return res;
+}
+
 const EDIT = ["them-xem", "bot-xem", "them-ghi", "bot-ghi", "them-xoa", "bot-xoa", "an-gia", "ten", "xac-nhan"];
 // Moi lenh khai bao so tham so toi da va tuy chon nhan duoc. Tuy chon khong thuoc lenh thi bao loi, khong lang le bo qua
 // (truoc day "doi-vai-tro ... --ngay 7" bo qua --ngay, quyen tam thanh vinh vien).
@@ -212,6 +267,7 @@ const CMDS = {
   them: [1, ["vai-tro", "ngay"]], "them-tu-tep": [0, []], ds: [0, []], xem: [1, []], "doi-vai-tro": [2, []], "doi-ten": [2, []], "gia-han": [1, ["ngay"]],
   khoa: [1, []], "mo-khoa": [1, ["ma-moi", "ngay"]], "cap-lai-ma": [1, ["ngay"]], "ngat-tat-ca": [0, []], "mo-tat-ca": [0, []],
   "cap-quyen": [3, ["ngay", "ly-do", "xac-nhan"]], "thu-quyen": [3, []], "quyen-them": [0, []],
+  kho: [0, []], "gioi-han": [1, ["kho", "chi-nhanh", "xac-nhan"]], "bo-gioi-han": [1, ["xac-nhan"]],
   "vai-tro": [1, []], "nghiep-vu": [0, []], "them-vai-tro": [2, ["giong", ...EDIT.filter((x) => x !== "ten")]], "sua-vai-tro": [1, EDIT], "xoa-vai-tro": [1, ["xac-nhan"]],
   "xuat-vai-tro": [0, []], "ap-dung-vai-tro": [0, ["xac-nhan"]], "dung-vai-tro-mau": [0, ["xac-nhan"]],
   "ai-duoc": [2, []], "lich-su-quyen": [1, []], "nhat-ky": [0, ["ngay", "nguoi", "bi-chan", "so"]], "thu-ket-noi": [0, []], "kiem-tra": [0, []], "tro-giup": [0, []],
@@ -279,6 +335,39 @@ export function run(argv, store = new UserStore(dataDir())) {
     out("\nĐã áp dụng, có hiệu lực ngay. Bản cũ được giữ trong thư mục vai-tro-cu.");
     return 0;
   };
+  // Nhat ky giu du cu va moi (kem id) cua gioi han, chia nho vi moi chuoi trong nhat ky co do dai toi da.
+  const logLimit = (viec, u, moi) => {
+    const parts = (g) => (g === undefined ? undefined : !validLimit(g) ? "ghi sai" : [...g.kho.map((p) => `kho ${p.ma} ${p.id}`), ...(g.chi_nhanh || []).map((p) => `chi nhánh ${p.ma || p.ten} ${p.id}`)].reduce((l, x, i) => { if (i % 3) l[l.length - 1] += `; ${x}`; else l.push(x); return l; }, []));
+    log(viec, u.id, { chi_tiet: `${limitLabel(u) || "không giới hạn"} thành ${moi ? limitText(moi) : "không giới hạn"}`, cu: parts(u.gioi_han), moi: parts(moi) });
+  };
+  // Viec con lam duoc cua mot nguoi khi ap gioi han g.
+  const usable = (u, g) => { const r = effectiveRole(u, roles()); return ACTION_IDS.flatMap((h) => limitedScopes(g, h, r?.[h] || []).map((s) => `${ACTION_NAMES[h]} ${s} (${SCOPES[s]})`)); };
+  const setLimits = async () => {
+    const list = users(a[0]);
+    need(o.kho, "--kho (mã kho, nhiều kho ngăn bằng dấu phẩy)");
+    const all = await misaPlaces(), only = ({ id, ma, ten }) => ({ id, ma, ten });
+    const kho = findPlaces(all.kho, o.kho, "kho"), chi_nhanh = o["chi-nhanh"] === undefined ? null : findPlaces(all.chi_nhanh, o["chi-nhanh"], "chi nhánh");
+    const lech = chi_nhanh ? kho.filter((k) => k.chi_nhanh && !chi_nhanh.some((c) => same(c.id, k.chi_nhanh))) : [];
+    if (lech.length) throw new Error(`Chưa thay đổi gì: kho ${lech.map((k) => k.ma).join(", ")} thuộc chi nhánh khác với --chi-nhanh đã nêu.`);
+    const g = { san_pham: all.san_pham, kho: kho.map(only), ...(chi_nhanh ? { chi_nhanh: chi_nhanh.map(only) } : {}) };
+    if (!validLimit(g)) throw new Error("Chưa thay đổi gì: MISA trả mã, id kho hoặc chi nhánh có ký tự không hợp lệ.");
+    for (const p of g.kho) out(`Kho ${p.ma} ${p.ten} (id ${p.id})`);
+    for (const p of g.chi_nhanh || []) out(`Chi nhánh ${p.ma} ${p.ten} (id ${p.id})`.replace(/ {2,}/g, " "));
+    if (!g.chi_nhanh) out("LƯU Ý: không giới hạn chi nhánh, nên phiếu kho được ghi vào bất kỳ chi nhánh nào và không xem được công nợ.");
+    const mo = list.filter((u) => limitLabel(u) && widens(u.gioi_han, g));
+    if (mo.length && !o["xac-nhan"]) {
+      for (const u of mo) out(`${u.id} ${u.ten}: đang là ${limitLabel(u)}`);
+      out("\nGiới hạn mới RỘNG hơn giới hạn đang có của những người trên. CHƯA đổi gì. Chạy lại đúng lệnh này kèm --xac-nhan để áp dụng.");
+      return 2;
+    }
+    each(list, (u) => {
+      store.setLimit(u.id, g, u.gioi_han);
+      logLimit("gioi_han", u, g);
+      const l = usable(u, g);
+      out(`Đã giới hạn ${u.id} ${u.ten}: ${limitText(g)} (trước là ${limitLabel(u) || "không giới hạn"}). Có hiệu lực ngay.\n  ${l.length ? `Còn dùng được: ${l.join("; ")}.` : "LƯU Ý: vai trò hiện tại không còn chức năng nào dùng được trong giới hạn này."}`);
+    });
+    return noLog ? 1 : 0;
+  };
   switch (cmd) {
     case "them": {
       const ten = need(a[0], "họ tên"), vai_tro = need(o["vai-tro"], "--vai-tro"), het_han = expiry(o.ngay, 365);
@@ -318,7 +407,7 @@ export function run(argv, store = new UserStore(dataDir())) {
       const d = store.data();
       if (d.ngat_toan_bo) out("HỆ THỐNG ĐANG NGẮT TOÀN BỘ (mở lại: mo-tat-ca)\n");
       if (!d.nhan_vien.length) { out("Chưa có nhân viên nào."); break; }
-      table([["MÃ", "HỌ TÊN", "VAI TRÒ", "HẾT HẠN", "TRẠNG THÁI", "QUYỀN THÊM"], ...d.nhan_vien.map((u) => [u.id, u.ten, u.vai_tro, vnDate(u.het_han), status(u), activeGrants(u).length || ""])]);
+      table([["MÃ", "HỌ TÊN", "VAI TRÒ", "HẾT HẠN", "TRẠNG THÁI", "QUYỀN THÊM", "GIỚI HẠN"], ...d.nhan_vien.map((u) => [u.id, u.ten, u.vai_tro, vnDate(u.het_han), status(u), activeGrants(u).length || "", limitLabel(u)])]);
       break;
     }
     case "xem": {
@@ -328,6 +417,9 @@ export function run(argv, store = new UserStore(dataDir())) {
       showRole(u.vai_tro, r);
       out(`Quyền thêm: ${g.length ? "" : "không có"}`);
       for (const x of g) out(`  ${grantText(x)}`);
+      out(`Giới hạn: ${limitLabel(u) || "không có"}`);
+      if (limitLabel(u) && !validLimit(u.gioi_han)) out(`  Người này không dùng được hệ thống. Đặt lại bằng lệnh: gioi-han ${u.id} --kho ...`);
+      else if (u.gioi_han) out(`  Vì có giới hạn, chỉ dùng được: ${usable(u, u.gioi_han).join("; ") || "không chức năng nào"}`);
       for (const w of roleWarnings(r)) out(`LƯU Ý: ${w}`);
       if (!allowWrite()) out("Chế độ ghi đang TẮT toàn công ty nên các quyền ghi, xóa chưa dùng được.");
       break;
@@ -337,8 +429,8 @@ export function run(argv, store = new UserStore(dataDir())) {
       store.checkRole(r);
       each(list, (u) => {
         const g = activeGrants(u).length, cu = store.setRole(u.id, r);
-        log("doi_vai_tro", u.id, { vai_tro: r, chi_tiet: `${cu} thành ${r}${g ? `, bỏ ${g} quyền thêm` : ""}` });
-        out(`Đã đổi vai trò của ${u.id} ${u.ten}: ${cu} thành ${r}.${g ? ` Đã bỏ ${g} quyền thêm của vai trò cũ.` : ""}`);
+        log("doi_vai_tro", u.id, { vai_tro: r, chi_tiet: `${cu} thành ${r}${g ? `, bỏ ${g} quyền thêm` : ""}${limitLabel(u) ? `, giữ giới hạn ${limitLabel(u)}` : ""}` });
+        out(`Đã đổi vai trò của ${u.id} ${u.ten}: ${cu} thành ${r}.${g ? ` Đã bỏ ${g} quyền thêm của vai trò cũ.` : ""}${limitLabel(u) ? ` Giữ nguyên giới hạn: ${limitLabel(u)}. Bỏ bằng lệnh bo-gioi-han.` : ""}`);
       });
       break;
     }
@@ -407,6 +499,27 @@ export function run(argv, store = new UserStore(dataDir())) {
       break;
     }
 
+    case "kho": return misaPlaces().then(({ san_pham, kho, chi_nhanh }) => {
+      const cn = (id) => { const c = chi_nhanh.find((x) => same(x.id, id)); return c ? c.ma || c.ten : id; };
+      out(`Theo ${PRODUCTS[san_pham].name}\n`);
+      table([["MÃ KHO", "TÊN KHO", "CHI NHÁNH", "ID"], ...kho.map((k) => [clean(k.ma), k.ten, clean(cn(k.chi_nhanh)), clean(k.id)])]);
+      out();
+      table([["MÃ CHI NHÁNH", "TÊN CHI NHÁNH", "ID"], ...chi_nhanh.map((c) => [clean(c.ma), c.ten, clean(c.id)])]);
+      return 0;
+    });
+    case "gioi-han": return setLimits();
+    case "bo-gioi-han": {
+      const list = users(a[0]), khong = list.filter((u) => !limitLabel(u));
+      if (khong.length) throw new Error(`Chưa thay đổi gì: ${khong.map((u) => u.id).join(", ")} không có giới hạn kho, chi nhánh.`);
+      if (!o["xac-nhan"]) {
+        for (const u of list) out(`${u.id} ${u.ten} (${u.vai_tro}): đang là ${limitLabel(u)}`);
+        out("\nBỏ giới hạn thì những người trên được làm mọi việc vai trò cho phép, trên TẤT CẢ kho và chi nhánh.\nCHƯA bỏ. Chạy lại đúng lệnh này kèm --xac-nhan để bỏ.");
+        return 2;
+      }
+      each(list, (u) => { store.setLimit(u.id, null, u.gioi_han); logLimit("bo_gioi_han", u); out(`Đã bỏ giới hạn của ${u.id} ${u.ten} (trước là ${limitLabel(u)}).`); });
+      break;
+    }
+
     case "vai-tro": {
       const rs = roles();
       if (a[0]) store.checkRole(a[0]);
@@ -444,9 +557,9 @@ export function run(argv, store = new UserStore(dataDir())) {
       if (!hasApi(h, s)) out(`LƯU Ý: MISA không có API để ${ACTION_NAMES[h]} "${SCOPES[s]}", quyền này không có tác dụng.`);
       const l = store.data().nhan_vien.filter(working).flatMap((u) => {
         const r = effectiveRole(u, rs);
-        if (!r || !roleAllows(r, h, s)) return [];
+        if (!r || !roleAllows(r, h, s) || (limitLabel(u) && !(validLimit(u.gioi_han) && limitAllows(u.gioi_han, h, s)))) return [];
         const g = activeGrants(u).find((x) => x.hanh_dong === h && x.nghiep_vu === s);
-        return [`${u.id} ${u.ten}: ${roleAllows(rs[u.vai_tro], h, s) ? `theo vai trò ${u.vai_tro}` : `quyền thêm đến hết ${vnDate(g.het_han)}`}`];
+        return [`${u.id} ${u.ten}: ${roleAllows(rs[u.vai_tro], h, s) ? `theo vai trò ${u.vai_tro}` : `quyền thêm đến hết ${vnDate(g.het_han)}`}${limitLabel(u) ? `, chỉ trong ${limitLabel(u)}` : ""}`];
       });
       out(l.length ? `Được ${ACTION_NAMES[h]} "${SCOPES[s]}":\n  ${l.join("\n  ")}` : `Không ai được ${ACTION_NAMES[h]} "${SCOPES[s]}".`);
       break;
@@ -474,7 +587,7 @@ export function run(argv, store = new UserStore(dataDir())) {
       if (o.nguoi) rows = rows.filter((r) => r.hong || r.nguoi === o.nguoi);
       if (o["bi-chan"]) rows = rows.filter((r) => r.hong || String(r.ket_qua).startsWith("bi_chan"));
       const ten = new Map(store.data().nhan_vien.map((u) => [u.id, u.ten]));
-      for (const r of rows.slice(-n)) out(clean([r.hong ? "--:--:--" : new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${ten.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu, r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua, r.chi_tiet || (r.su_kien === "quan_ly" && r.vai_tro), r.su_kien === "quan_ly" && `người làm: ${r.boi || "không rõ"}`, r.ly_do, r.tham_so && JSON.stringify(r.tham_so), r.noi_dung && JSON.stringify(r.noi_dung)].filter(Boolean).join(" | ")));
+      for (const r of rows.slice(-n)) out(clean([r.hong ? "--:--:--" : new Date(Date.parse(r.luc) + 7 * 3600e3).toISOString().slice(11, 19), r.nguoi ? `${r.nguoi} ${ten.get(r.nguoi) || ""}`.trim() : "-", r.su_kien, r.viec || r.cong_cu, r.lenh ? `${r.san_pham} ${r.lenh}` : "", r.ket_qua, r.gioi_han && `giới hạn: ${r.gioi_han}`, r.so_dong_da_bo && `đã bỏ ${r.so_dong_da_bo} dòng ngoài phạm vi`, r.chi_tiet || (r.su_kien === "quan_ly" && r.vai_tro), r.su_kien === "quan_ly" && `người làm: ${r.boi || "không rõ"}`, r.ly_do, r.tham_so && JSON.stringify(r.tham_so), r.noi_dung && JSON.stringify(r.noi_dung)].filter(Boolean).join(" | ")));
       out(`\n${Math.min(n, rows.length)}/${rows.length} dòng.`);
       break;
     }

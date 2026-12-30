@@ -111,13 +111,15 @@ function classifyFree(code, method, np) {
 }
 
 // Kiem quyen theo duong dan that (da dien tham so) va body that. Khong co principal (may ca nhan) => bo qua.
-function checkPermission({ code, m, filled, endpoint, read, body, query, headers }) {
+// Tra ve cach thu hep theo kho, chi nhanh (limitCall) neu nguoi nay bi gioi han.
+function checkPermission({ code, m, filled, endpoint, read, body, query, headers, final }) {
   const p = who();
-  if (!p) return;
+  if (!p) return null;
   const matches = [...byId.values()].filter((e) => e.product === code && String(e.method).toUpperCase() === m && segMatch(segsOf(e.path), segsOf(filled)));
   if (endpoint && !matches.includes(endpoint)) matches.push(endpoint);
   // Cung mot duong dan that co the trung nhieu mau ("/x/{id}" va "/x/modified"): phai du quyen cho MOI mau trung.
   p.authorize({ code, method: m, path: filled, matches, body, read, query, headers });
+  return p.narrow({ code, path: filled, body, read, final });
 }
 
 // ---- Dien tham so duong dan (khong dung RegExp dong tu du lieu nguoi dung) ----
@@ -481,9 +483,10 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const filledSync = fillSync(tpl, path_params);
   const guardPath = isAmisktWrite(code, tpl) ? tpl : filledSync;
   Object.assign(audit, { san_pham: code, lenh: `${m} ${filledSync}`, tham_so: query && Object.keys(query).length ? query : undefined, api: endpoint?.id, loai: read ? "xem" : "ghi" });
-  const permission = () => { if (!internal) checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers }); };
+  const permission = (final) => (internal ? null : checkPermission({ code, m, filled: filledSync, endpoint, read, body, query, headers, final }));
   if (!read && who()) audit.noi_dung = summarizeWrite(body);
-  permission();
+  const narrowed = permission(false);
+  if (read && narrowed) body = narrowed.body; // da ep kho, chi nhanh
   const guarded = !read && isAmisktWrite(code, guardPath);
   let notes = [];
   let before;
@@ -497,6 +500,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     }
     if (guarded && Array.isArray(body)) throw new Error("Body của /save và /save_dictionary phải là đối tượng JSON { org_company_code, voucher|dictionary: [...] }, không phải mảng ở cấp ngoài cùng.");
     if (guarded) ({ body, notes } = await prepareBody(guardPath, body, amisktReadDict));
+    if (guarded) permission(true); // branch_id he thong vua dien cung phai thuoc pham vi cua nguoi nay
     // Ma xac nhan gan voi tung nguoi: ma cap cho A thi B khong dung duoc.
     const spec = { nguoi: who()?.id, product: code, method: m, path: tpl, path_params: SORTED(path_params), query: SORTED(query), headers: SORTED(headers), body };
     const validation = guarded ? (code === "AMISKT" ? amisktValidation(guardPath, body) : { skipped: "Chưa có bộ kiểm tra cho ASP" }) : undefined;
@@ -554,7 +558,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const qs = query && Object.keys(query).length ? "?" + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString() : "";
   const H = { ...(headers || {}), ...(await auth.authHeaders(code, p)) };
   if (!read && who()) {
-    permission(); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay hoac doi vai tro
+    permission(true); // kiem lai: trong luc cho xac nhan, quan tri co the da khoa nguoi nay, doi vai tro hoac doi gioi han
     audit.noi_dung = summarizeWrite(body); // body cuoi cung, sau khi da tu dien chi nhanh va ma cong ty
     calls.getStore().log({ su_kien: "gui_lenh_ghi" }); // khong ghi duoc nhat ky thi khong gui
   }
@@ -565,8 +569,12 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   const data = deepUnwrap(res.data);
   audit.http = res.status;
   const hide = internal ? null : hideWrite ?? who()?.filters(code);
-  const shown = hide?.gia ? hidePrices(data, code === "AMISCRM") : data;
-  const out = { product: code, method: m, path: p, http_status: res.status, response: hide?.luong ? hideSalary(shown) : shown };
+  // Lenh doc cua nguoi bi gioi han: kiem lai theo gioi han hien tai roi loc tung dong, khong tin bo loc cua MISA.
+  const inScope = read && !internal ? who()?.narrow({ code, path: filledSync, body, read })?.show(data) : null;
+  if (inScope?.note.so_dong_da_bo) audit.so_dong_da_bo = inScope.note.so_dong_da_bo;
+  const allowed = inScope ? inScope.response : data;
+  const shown = hide?.gia ? hidePrices(allowed, code === "AMISCRM") : allowed;
+  const out = { product: code, method: m, path: p, http_status: res.status, response: hide?.luong ? hideSalary(shown) : shown, gioi_han: inScope?.note };
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng.";
@@ -666,7 +674,7 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
 }, async ({ id }) => safe(async () => {
   const e = byId.get(id);
   if (!e) return { error: `Không có endpoint ${id}` };
-  if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này.`);
+  if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này${principal.limit() ? " hoặc không dùng được với tài khoản bị giới hạn theo kho, chi nhánh" : ""}.`);
   return { ...e, kind: kindOf(e) };
 }));
 

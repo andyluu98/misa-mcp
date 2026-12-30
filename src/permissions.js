@@ -178,7 +178,7 @@ function onlyKeys(obj, allowed, label) {
   for (const k of Object.keys(obj)) if (!allowed.includes(k)) throw new PermissionError(`${label} có trường "${String(k).slice(0, 40)}" ngoài danh sách cho phép (${allowed.join(", ")}). Viết đúng chữ thường, không thêm trường lạ.`);
 }
 const TYPE_KEYS = ["voucher_type", "dictionary_type", "data_type"];
-const fold = (k) => k.normalize("NFKC").trim().toLowerCase();
+export const fold = (k) => k.normalize("NFKC").trim().toLowerCase();
 function noShadowTypeKeys(obj, allowed, label) {
   for (const k of Object.keys(obj)) {
     if (TYPE_KEYS.includes(fold(k)) && k !== allowed) throw new PermissionError(`${label} có trường loại "${String(k).slice(0, 40)}" không hợp lệ (chỉ chấp nhận "${allowed}").`);

@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { env, REPO_ROOT } from "./config.js";
 import { readRolesFile, validateRoles, authorizeCall, endpointAllowed, roleAllows, roleHidesPrices, roleHidesSalary, effectiveRole, activeGrants, hasApi, isScope, ACTION_IDS, ACTION_NAMES, DEFAULT_ROLES, PermissionError, SCOPES } from "./permissions.js";
+import { limitOf, limitLabel, limitCall, limitSees, limitedScopes, validLimit, LIMIT_BROKEN } from "./limits.js";
 
 export const dataDir = () => path.resolve(env("MISA_DATA_DIR", path.join(REPO_ROOT, "du-lieu")));
 export const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -126,6 +127,7 @@ export class UserStore {
     if (u.khoa) return "Tài khoản đã bị khóa.";
     if (!(Date.parse(u.het_han) > Date.now())) return "Mã cá nhân đã hết hạn.";
     if (!Object.prototype.hasOwnProperty.call(this.roles(), u.vai_tro)) return "Vai trò của tài khoản không còn tồn tại.";
+    try { limitOf(u); } catch { return LIMIT_BROKEN; }
     return null;
   }
 
@@ -203,7 +205,7 @@ export class UserStore {
     });
   }
   checkRole(r) { if (!Object.prototype.hasOwnProperty.call(this.roles(), r)) throw new Error(`Không có vai trò "${r}". Chọn một trong: ${Object.keys(this.roles()).join(", ")}.`); }
-  // Doi vai tro thi bo het quyen them: quyen do cap cho cong viec cu.
+  // Doi vai tro thi bo het quyen them: quyen do cap cho cong viec cu. Gioi han kho, chi nhanh thi GIU NGUYEN (chi hep lai, khong tu mo).
   setRole(id, r) { this.checkRole(r); return this.edit(id, (u) => { const cu = u.vai_tro; u.vai_tro = r; delete u.quyen_them; return cu; }); }
   rename(id, ten) { ten = UserStore.cleanName(ten); return this.edit(id, (u) => { const cu = u.ten; u.ten = ten; return cu; }); }
   extend(id, het_han) { return this.edit(id, (u) => { const cu = u.het_han; u.het_han = het_han; return cu; }); }
@@ -229,6 +231,14 @@ export class UserStore {
       return old.filter((g) => !keep.includes(g));
     });
   }
+  // Dat (g) hoac bo (null) gioi han kho, chi nhanh. `seen` = gioi han quan tri da xem truoc khi quyet: khac di (co nguoi vua sua) thi dung lai.
+  setLimit(id, g, seen) {
+    if (g !== null && !validLimit(g)) throw new Error("Giới hạn không hợp lệ.");
+    return this.edit(id, (u) => {
+      if (JSON.stringify(u.gioi_han) !== JSON.stringify(seen)) throw new Error("Giới hạn vừa bị người khác sửa. Chạy lại lệnh.");
+      if (g) u.gioi_han = g; else delete u.gioi_han;
+    });
+  }
   // Khoa, cap lai ma: tang phien_ban de moi token da cap truoc do mat hieu luc.
   setLocked(id, v) { return this.edit(id, (u) => { u.khoa = v; u.phien_ban++; }); }
   reissue(id, het_han) {
@@ -251,17 +261,20 @@ export class Principal {
     return u;
   }
   role() { return effectiveRole(this.user(), this.store.roles()); }
-  // Vai tro va quyen them dang dung, de nhat ky giai thich duoc vi sao mot lenh duoc phep. Khong nem loi khi nguoi do vua bi khoa.
+  limit() { return limitOf(this.user()); }
+  // Vai tro, quyen them va gioi han dang dung, de nhat ky giai thich duoc vi sao mot lenh duoc phep. Khong nem loi khi nguoi do vua bi khoa.
   tag() {
     try {
       const u = this.store.get(this.id), g = activeGrants(u);
-      return { vai_tro: u.vai_tro, quyen_them: g.length ? g.map((x) => `${x.hanh_dong} ${x.nghiep_vu}`) : undefined };
+      return { vai_tro: u.vai_tro, quyen_them: g.length ? g.map((x) => `${x.hanh_dong} ${x.nghiep_vu}`) : undefined, gioi_han: limitLabel(u) || undefined };
     } catch { return {}; }
   }
-  describe() { const u = this.user(), r = this.role(); return { ten: u.ten, vai_tro: r.ten, duoc_xem: list(r, "xem"), duoc_ghi: list(r, "ghi"), duoc_xoa: list(r, "xoa"), ma_het_han: vnDay(u.het_han), quyen_them_tam_thoi: activeGrants(u).map((g) => `${ACTION_NAMES[g.hanh_dong]}: ${SCOPES[g.nghiep_vu]} (đến hết ${vnDay(g.het_han)})`) }; }
+  describe() { const u = this.user(), g = limitOf(u), role = this.role(), r = g ? { ...role, ...Object.fromEntries(ACTION_IDS.map((a) => [a, limitedScopes(g, a, role[a])])) } : role; return { ten: u.ten, vai_tro: r.ten, gioi_han: g ? { ghi_chu: "Chỉ làm việc được trong các kho, chi nhánh dưới đây.", kho: g.kho, chi_nhanh: g.chi_nhanh } : undefined, duoc_xem: list(r, "xem"), duoc_ghi: list(r, "ghi"), duoc_xoa: list(r, "xoa"), ma_het_han: vnDay(u.het_han), quyen_them_tam_thoi: activeGrants(u).map((g) => `${ACTION_NAMES[g.hanh_dong]}: ${SCOPES[g.nghiep_vu]} (đến hết ${vnDay(g.het_han)})`) }; }
   authorize(call) { return authorizeCall(this.role(), call); }
-  canSee(ep) { return endpointAllowed(this.role(), ep); }
-  need(action, scope) { if (!roleAllows(this.role(), action, scope)) throw new PermissionError(`Vai trò "${this.role().ten}" không được dùng công cụ này: ${SCOPES[scope]}.`); }
+  // Gioi han kho, chi nhanh: null neu khong bi gioi han; nem PermissionError neu lenh ngoai pham vi (xem limitCall).
+  narrow(call) { const g = this.limit(); return g && limitCall(g, call); }
+  canSee(ep) { const g = this.limit(); return endpointAllowed(this.role(), ep) && (!g || limitSees(g, ep)); }
+  need(action, scope) { if (!roleAllows(this.role(), action, scope)) throw new PermissionError(`Vai trò "${this.role().ten}" không được dùng công cụ này: ${SCOPES[scope]}.`); if (this.limit()) throw new PermissionError("Tài khoản bị giới hạn theo kho, chi nhánh nên không dùng được công cụ này."); }
   // Cac bo loc phai ap len du lieu tra ve cho nguoi nay.
   filters(code) { const r = this.role(); return { gia: roleHidesPrices(r, code), luong: roleHidesSalary(r) }; }
 }

@@ -8,9 +8,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 export const ROOT = path.resolve(new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 export const NO_ENV_FILE = path.join(os.tmpdir(), "misa-mcp-test-no-such.env");
 
-// Server gia lap MISA: dem so request, tra loi toi thieu.
+// Server gia lap MISA: dem so request, tra loi toi thieu. Dat stub.reply(duong dan, body) de tra du lieu rieng (undefined = tra loi mac dinh).
 export async function startStub() {
-  const hits = [];
+  const hits = [], stub = { hits };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -20,13 +20,14 @@ export async function startStub() {
       if (/\/token$/.test(req.url)) {
         res.end(JSON.stringify({ Success: true, Data: JSON.stringify({ access_token: "stub-token-value-1234567890", expired_time: new Date(Date.now() + 3600e3).toISOString() }) }));
       } else {
-        res.end(JSON.stringify({ Success: true, Data: JSON.stringify({ ok: true }) }));
+        const own = stub.reply?.(req.url, body);
+        res.end(typeof own === "string" ? own : JSON.stringify(own ?? { Success: true, Data: JSON.stringify({ ok: true }) }));
       }
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}`;
-  return { url, hits, close: () => new Promise((r) => server.close(r)) };
+  return Object.assign(stub, { url, close: () => new Promise((r) => server.close(r)) });
 }
 
 // Khoi dong MCP server that qua stdio voi env sach (khong doc .env that).
