@@ -8,7 +8,8 @@ import { parseArgs } from "node:util";
 import { env, allowWrite, PRODUCTS, configured, REPO_ROOT } from "./config.js";
 import { UserStore, dataDir, vnDay, strangeKeys } from "./users.js";
 import { DEFAULT_ROLES, SCOPES, ACTION_IDS, ACTION_NAMES, isScope, isSensitive, hasApi, roleAllows, roleWarnings, activeGrants, effectiveRole, parseRoles } from "./permissions.js";
-import { LIMIT_PRODUCTS, validLimit, limitLabel, limitText, limitAllows, limitedScopes, widens } from "./limits.js";
+import { LIMIT_PRODUCTS, OPENABLE, validLimit, limitLabel, limitText, limitAllows, limitedScopes, widens } from "./limits.js";
+import { crmStockId, sameName } from "./limits-crm.js";
 import { AuditLog } from "./audit.js";
 import { serverConfig } from "./http-server.js";
 
@@ -31,13 +32,17 @@ QUYỀN THÊM CHO RIÊNG MỘT NGƯỜI (luôn có hạn, tự hết)
   thu-quyen <mã nhân viên> [<xem|ghi|xoa> <nghiệp vụ>] Thu một quyền thêm, hoặc tất cả
   quyen-them                                           Ai đang có quyền thêm
 
-GIỚI HẠN THEO KHO, CHI NHÁNH CHO TỪNG NGƯỜI (tra kho, chi nhánh thật từ MISA)
-  kho                                                  Danh sách kho và chi nhánh trên MISA
-  gioi-han <mã nhân viên> --kho KHO_A,KHO_B [--chi-nhanh <mã hoặc id>] [--xac-nhan]
-      Người này chỉ xem hàng hóa, tồn kho và lập phiếu kho trong các kho đã nêu; mọi chức năng khác bị chặn.
-      Công nợ chỉ xem được khi có --chi-nhanh. Mở rộng giới hạn đang có thì cần --xac-nhan.
+GIỚI HẠN CHO TỪNG NGƯỜI (tra kho, chi nhánh thật từ MISA). Nêu phần nào thì đổi phần đó, phần còn lại giữ nguyên
+  kho                                                  Danh sách kho, chi nhánh trên MISA và kho trên CRM
+  gioi-han <mã nhân viên> [phần cần đặt] [--xac-nhan]
+      --kho KHO_A,KHO_B        Chỉ xem hàng hóa, tồn kho và lập phiếu kho trong các kho này; chức năng khác bị chặn
+      --chi-nhanh <mã, id>     Thêm chi nhánh: xem công nợ, lập chứng từ mua, bán, thu, chi của chi nhánh đó (nếu vai trò cho phép)
+      --phu-trach "Tên A,Tên B"  Trên CRM chỉ thấy khách hàng, liên hệ, đơn hàng do những người này phụ trách (tên đúng như trên CRM)
+      --kho-crm <mã, id>       Trên CRM chỉ thấy và cập nhật tồn của các kho này
+      --cho-xem doi_tuong,...  Mở xem số liệu CẢ CÔNG TY cho nghiệp vụ không tách được theo kho: ${OPENABLE.join(", ")}
+      Ghi "khong" để bỏ một phần, ví dụ --cho-xem khong. Mở rộng phạm vi thì cần --xac-nhan.
       Đổi mã kho trên MISA thì chạy lại lệnh này, nếu không người đó không lập được phiếu
-  bo-gioi-han <mã nhân viên> --xac-nhan                Bỏ giới hạn, quay về đủ quyền của vai trò
+  bo-gioi-han <mã nhân viên> --xac-nhan                Bỏ mọi giới hạn, quay về đủ quyền của vai trò
 
 VAI TRÒ (nhóm nhân sự). Không có --xac-nhan thì chỉ xem trước, chưa đổi gì
   vai-tro [<mã vai trò>]                               Xem các vai trò và quyền
@@ -168,9 +173,11 @@ export function selfCheck(store) {
     const broken = active.filter((u) => u.quyen_them !== undefined && (!Array.isArray(u.quyen_them) || u.quyen_them.some((g) => !g || !Number.isFinite(Date.parse(g.het_han)) || !ACTION_IDS.includes(g.hanh_dong) || !isScope(g.nghiep_vu))));
     if (broken.length) r.push(["loi", `Quyền thêm ghi sai nên không có hiệu lực: ${broken.map((u) => u.id).join(", ")}. Chạy thu-quyen rồi cấp lại.`]);
     const limited = active.filter((u) => limitLabel(u)), hong = limited.filter((u) => !validLimit(u.gioi_han));
-    if (limited.length > hong.length) r.push(["dat", `${limited.length - hong.length} người bị giới hạn theo kho, chi nhánh (xem: ds)`]);
+    if (limited.length > hong.length) r.push(["dat", `${limited.length - hong.length} người đang bị giới hạn phạm vi (xem: ds)`]);
+    const rong = limited.filter((u) => validLimit(u.gioi_han) && u.gioi_han.cho_xem);
+    if (rong.length) r.push(["canh_bao", `Bị giới hạn kho nhưng được mở xem số liệu CẢ CÔNG TY: ${rong.map((u) => `${u.id} (${u.gioi_han.cho_xem.join(", ")})`).join("; ")}`]);
     for (const u of d.nhan_vien) if (strangeKeys(u).length) r.push(["loi", `${u.id} đang bị chặn vì bản ghi có trường phần mềm không hiểu: ${clean(strangeKeys(u).join(", ")).slice(0, 200)}. Trường gõ nhầm thì sửa trong tệp ${store.file}; trường của phiên bản mới hơn thì cập nhật phần mềm.`]);
-    if (hong.length) r.push(["loi", `Giới hạn kho, chi nhánh ghi sai nên người này đang bị chặn: ${hong.map((u) => u.id).join(", ")}. Đặt lại bằng lệnh gioi-han.`]);
+    if (hong.length) r.push(["loi", `Giới hạn ghi sai nên người này đang bị chặn: ${hong.map((u) => u.id).join(", ")}. Đặt lại bằng lệnh gioi-han.`]);
     for (const [id, x] of Object.entries(store.roles())) if (active.some((u) => u.vai_tro === id)) for (const w of roleWarnings(x)) r.push(["canh_bao", `Vai trò ${id}: ${w}`]);
   } catch (e) { r.push(["loi", `Kho nhân viên: ${e.message}`]); }
   if (process.platform !== "win32") {
@@ -192,7 +199,7 @@ async function tryConnections() {
   const { readEndpoint } = await import("./index.js");
   const year = new Date().getFullYear();
   const plan = {
-    AMISKT: ["AMISKT:48", { body: {} }], ASP: ["ASP:28", { body: { stock_id: null, branch_id: null, skip: 0, take: 1 } }], AMISCRM: ["AMISCRM:2", { query: { page: 0, pageSize: 1 } }],
+    AMISKT: ["AMISKT:48", { body: {} }], ASP: ["ASP:28", { body: { stock_id: null, branch_id: null, skip: 0, take: 1 } }], AMISCRM: ["AMISCRM:2", { query: { page: 1, pageSize: 1 } }],
     MEINVOICE: ["MEINVOICE:5", { query: { invoiceWithCode: true, ticket: false, year } }], MEINVOICEBOT: ["MEINVOICEBOT:4", {}],
   };
   let bad = 0, any = false;
@@ -211,6 +218,10 @@ async function tryConnections() {
         const rows = Array.isArray(b?.response?.Data) ? b.response.Data : [];
         for (const x of rows) if (x.branch_id) out(`               Đơn vị: ${clean(x.organization_unit_name || x.organization_unit_code)}  branch_id=${clean(x.branch_id)}`);
         if (!env("AMISKT_BRANCH_ID")) out("               Chưa đặt AMISKT_BRANCH_ID: cần có trước khi bật quyền ghi.");
+      }
+      if (code === "AMISCRM") for (const x of await crmOwners()) {
+        out(`               ${x.ten}: ${x.loi || (!x.dong ? "chưa có dòng nào để kiểm" : `${x.co}/${x.dong} dòng đầu có owner_name (người phụ trách)${x.co < x.dong ? "; dòng thiếu sẽ không hiện với người bị giới hạn --phu-trach" : ""}`)}`);
+        if (x.chu.length) out(`                 Tên thấy được, dùng đúng từng chữ cho --phu-trach: ${x.chu.slice(0, 50).map((y) => `"${clean(y)}"`).join(", ")}${x.chu.length > 50 ? ", ..." : ""}`);
       }
     } catch (e) { bad++; out(`HỎNG           ${p.name}: ${clean(e.message).slice(0, 400)}`); }
   }
@@ -234,10 +245,32 @@ async function misaPlaces() {
   });
   return { san_pham, kho, chi_nhanh };
 }
+// Kho tren CRM: ma va id rieng, khac AMIS Ke toan.
+async function crmStocks() {
+  if (!configured("AMISCRM").ok) throw new Error("Chưa cấu hình AMIS CRM nên không tra được kho CRM.");
+  const r = await crmRows("AMISCRM:26", 50);
+  if (!r.het) throw new Error(`Không đọc hết được danh sách kho trên CRM${r.status === 200 ? "" : ` (HTTP ${r.status})`}.`);
+  return r.data.data.filter((x) => x && typeof x === "object" && crmStockId(x) !== undefined && x.stock_code).map((x) => ({ id: String(crmStockId(x)), ma: String(x.stock_code), ten: clean(x.stock_name).trim().slice(0, 200) }));
+}
+async function crmRows(id, count) {
+  const { readEndpoint, readPages } = await import("./index.js");
+  return readPages({ count, fromZero: true, make: (i) => ({ query: { page: i, pageSize: 100 } }) }, async (x) => { const r = await readEndpoint(id, x); return { status: r.http_status, data: r.response }; });
+}
+// Doc thu trang dau tung danh sach CRM: du lieu tra ve co owner_name khong, va viet the nao.
+async function crmOwners() {
+  const res = [];
+  for (const [id, ten] of [["AMISCRM:14", "Khách hàng"], ["AMISCRM:8", "Liên hệ"], ["AMISCRM:20", "Đơn hàng"]]) {
+    const r = await crmRows(id, 2), rows = r.data?.data;
+    if (r.status !== 200 || !Array.isArray(rows)) { res.push({ ten, loi: `không đọc được (HTTP ${r.status})`, dong: 0, co: 0, chu: [] }); continue; }
+    const chu = rows.map((x) => x?.owner_name).filter((x) => typeof x === "string" && x.trim());
+    res.push({ ten, dong: rows.length, co: chu.length, chu: [...new Set(chu)] });
+  }
+  return res;
+}
 // Tim theo id, ma viet dung, roi ma khong phan biet hoa thuong. Khong thay hoac khong chac thi tu choi, khong doan.
 function findPlaces(all, v, what) {
   const errs = [], res = [];
-  for (const t of need(v, `giá trị của --${what === "kho" ? "kho" : "chi-nhanh"}`).split(",").map((x) => x.trim()).filter(Boolean)) {
+  for (const t of need(v, `giá trị của --${{ kho: "kho", "chi nhánh": "chi-nhanh", "kho CRM": "kho-crm" }[what]}`).split(",").map((x) => x.trim()).filter(Boolean)) {
     const hit = [all.filter((p) => same(p.id, t)), all.filter((p) => p.ma === t), all.filter((p) => p.ma && same(p.ma, t))].find((l) => l.length) || [];
     if (!hit.length) errs.push(`không có ${what} "${t}"`);
     else if (hit.length > 1 || (hit[0].ma && all.filter((p) => same(p.ma, hit[0].ma)).length > 1)) errs.push(`mã "${hit[0].ma}" đang dùng cho nhiều ${what} trên MISA nên không phân biệt được`);
@@ -255,7 +288,7 @@ const CMDS = {
   them: [1, ["vai-tro", "ngay"]], "them-tu-tep": [0, []], ds: [0, []], xem: [1, []], "doi-vai-tro": [2, []], "doi-ten": [2, []], "gia-han": [1, ["ngay"]],
   khoa: [1, []], "mo-khoa": [1, ["ma-moi", "ngay"]], "cap-lai-ma": [1, ["ngay"]], "ngat-tat-ca": [0, []], "mo-tat-ca": [0, []],
   "cap-quyen": [3, ["ngay", "ly-do", "xac-nhan"]], "thu-quyen": [3, []], "quyen-them": [0, []],
-  kho: [0, []], "gioi-han": [1, ["kho", "chi-nhanh", "xac-nhan"]], "bo-gioi-han": [1, ["xac-nhan"]],
+  kho: [0, []], "gioi-han": [1, ["kho", "chi-nhanh", "phu-trach", "kho-crm", "cho-xem", "xac-nhan"]], "bo-gioi-han": [1, ["xac-nhan"]],
   "vai-tro": [1, []], "nghiep-vu": [0, []], "them-vai-tro": [2, ["giong", ...EDIT.filter((x) => x !== "ten")]], "sua-vai-tro": [1, EDIT], "xoa-vai-tro": [1, ["xac-nhan"]],
   "xuat-vai-tro": [0, []], "ap-dung-vai-tro": [0, ["xac-nhan"]], "dung-vai-tro-mau": [0, ["xac-nhan"]],
   "ai-duoc": [2, []], "lich-su-quyen": [1, []], "nhat-ky": [0, ["ngay", "nguoi", "bi-chan", "so"]], "thu-ket-noi": [0, []], "kiem-tra": [0, []], "tro-giup": [0, []],
@@ -325,30 +358,73 @@ export function run(argv, store = new UserStore(dataDir())) {
   };
   // Nhat ky giu du cu va moi (kem id) cua gioi han, chia nho vi moi chuoi trong nhat ky co do dai toi da.
   const logLimit = (viec, u, moi) => {
-    const parts = (g) => (g === undefined ? undefined : !validLimit(g) ? "ghi sai" : [...g.kho.map((p) => `kho ${p.ma} ${p.id}`), ...(g.chi_nhanh || []).map((p) => `chi nhánh ${p.ma || p.ten} ${p.id}`)].reduce((l, x, i) => { if (i % 3) l[l.length - 1] += `; ${x}`; else l.push(x); return l; }, []));
+    const parts = (g) => (g === undefined ? undefined : !validLimit(g) ? "ghi sai" : [...(g.kho || []).map((p) => `kho ${p.ma} ${p.id}`), ...(g.chi_nhanh || []).map((p) => `chi nhánh ${p.ma || p.ten} ${p.id}`), ...(g.kho_crm || []).map((p) => `kho CRM ${p.ma} ${p.id}`), ...(g.phu_trach || []).map((x) => `phụ trách ${x}`), ...(g.cho_xem || []).map((x) => `xem cả công ty ${x}`)].reduce((l, x, i) => { if (i % 3) l[l.length - 1] += `; ${x}`; else l.push(x); return l; }, []));
     log(viec, u.id, { chi_tiet: `${limitLabel(u) || "không giới hạn"} thành ${moi ? limitText(moi) : "không giới hạn"}`, cu: parts(u.gioi_han), moi: parts(moi) });
   };
   // Viec con lam duoc cua mot nguoi khi ap gioi han g.
   const usable = (u, g) => { const r = effectiveRole(u, roles()); return ACTION_IDS.flatMap((h) => limitedScopes(g, h, r?.[h] || []).map((s) => `${ACTION_NAMES[h]} ${s} (${SCOPES[s]})`)); };
   const setLimits = async () => {
-    const list = users(a[0]);
-    need(o.kho, "--kho (mã kho, nhiều kho ngăn bằng dấu phẩy)");
-    const all = await misaPlaces(), only = ({ id, ma, ten }) => ({ id, ma, ten });
-    const kho = findPlaces(all.kho, o.kho, "kho"), chi_nhanh = o["chi-nhanh"] === undefined ? null : findPlaces(all.chi_nhanh, o["chi-nhanh"], "chi nhánh");
-    const lech = chi_nhanh ? kho.filter((k) => k.chi_nhanh && !chi_nhanh.some((c) => same(c.id, k.chi_nhanh))) : [];
-    if (lech.length) throw new Error(`Chưa thay đổi gì: kho ${lech.map((k) => k.ma).join(", ")} thuộc chi nhánh khác với --chi-nhanh đã nêu.`);
-    const g = { san_pham: all.san_pham, kho: kho.map(only), ...(chi_nhanh ? { chi_nhanh: chi_nhanh.map(only) } : {}) };
-    if (!validLimit(g)) throw new Error("Chưa thay đổi gì: MISA trả mã, id kho hoặc chi nhánh có ký tự không hợp lệ.");
-    for (const p of g.kho) out(`Kho ${p.ma} ${p.ten} (id ${p.id})`);
-    for (const p of g.chi_nhanh || []) out(`Chi nhánh ${p.ma} ${p.ten} (id ${p.id})`.replace(/ {2,}/g, " "));
-    if (!g.chi_nhanh) out("LƯU Ý: không giới hạn chi nhánh, nên phiếu kho được ghi vào bất kỳ chi nhánh nào và không xem được công nợ.");
-    const mo = list.filter((u) => { const r = effectiveRole(u, roles()); return limitLabel(u) && widens(u.gioi_han, g, !!r && roleAllows(r, "xem", "cong_no")); });
+    const users_ = users(a[0]), FIELD = { kho: "kho", "chi-nhanh": "chi_nhanh", "phu-trach": "phu_trach", "kho-crm": "kho_crm", "cho-xem": "cho_xem" };
+    const said = Object.keys(FIELD).filter((k) => o[k] !== undefined);
+    if (!said.length) throw new Error("Chưa nêu giới hạn gì: cần ít nhất một trong --kho, --phu-trach, --kho-crm. Chạy lệnh \"tro-giup\" để xem cách dùng.");
+    for (const k of said) need(o[k].trim(), `giá trị của --${k}`);
+    const off = (k) => o[k]?.trim() === "khong", split = (k) => [...new Set(o[k].split(",").map((x) => x.trim()).filter(Boolean))];
+    const only = ({ id, ma, ten }) => ({ id, ma, ten }), set = {};
+    let all = null;
+    if ((o.kho !== undefined && !off("kho")) || (o["chi-nhanh"] !== undefined && !off("chi-nhanh"))) all = await misaPlaces();
+    if (o.kho !== undefined && !off("kho")) { set.san_pham = all.san_pham; set.kho = findPlaces(all.kho, o.kho, "kho").map(only); }
+    if (o["chi-nhanh"] !== undefined && !off("chi-nhanh")) set.chi_nhanh = findPlaces(all.chi_nhanh, o["chi-nhanh"], "chi nhánh").map(only);
+    if (o["kho-crm"] !== undefined && !off("kho-crm")) set.kho_crm = findPlaces(await crmStocks(), o["kho-crm"], "kho CRM");
+    if (o["cho-xem"] !== undefined && !off("cho-xem")) {
+      set.cho_xem = split("cho-xem");
+      for (const x of set.cho_xem) if (!OPENABLE.includes(x)) throw new Error(`Chưa thay đổi gì: --cho-xem không nhận "${x}". Chỉ mở được nghiệp vụ xem không tách được theo kho: ${OPENABLE.join(", ")}. Tồn kho và kho phải đặt theo --kho, --kho-crm; khách hàng, đơn hàng CRM đặt theo --phu-trach.`);
+    }
+    if (o["phu-trach"] !== undefined && !off("phu-trach")) {
+      const names = new Map(split("phu-trach").map((x) => x.normalize("NFC").replace(/\s+/g, " ")).map((x) => [sameName(x), x]));
+      // Lay dung cach viet tren CRM neu thay: ten nay duoc dien vao ban ghi moi.
+      let seen = null;
+      try { seen = new Map((await crmOwners()).flatMap((x) => x.chu).map((x) => [sameName(x), x])); } catch { /* CRM chua cau hinh hoac dang loi: chi canh bao */ }
+      for (const k of names.keys()) if (seen?.has(k)) names.set(k, seen.get(k).normalize("NFC").replace(/\s+/g, " ").trim());
+      set.phu_trach = [...names.values()];
+      const la = [...names].filter(([k]) => !seen?.has(k)).map(([, x]) => x);
+      if (la.length) out(`LƯU Ý: chưa thấy tên này trong trang đầu dữ liệu CRM: ${la.join(", ")}. Kiểm tra đúng từng chữ trên CRM (lệnh thu-ket-noi liệt kê các tên thấy được); viết sai thì người dùng không thấy dòng nào.`);
+      out("LƯU Ý: CRM chỉ ghi người phụ trách bằng TÊN. Hai người trùng tên thì thấy dữ liệu của nhau; đổi tên trên CRM thì phải chạy lại lệnh này. Nên đặt tên người dùng CRM khác nhau.");
+    }
+    // Phan khong neu thi giu nguyen theo tung nguoi.
+    const next = new Map();
+    for (const u of users_) {
+      const g = { ...(validLimit(u.gioi_han) ? u.gioi_han : {}), ...set };
+      for (const k of said) if (off(k)) { delete g[FIELD[k]]; if (k === "kho") for (const x of ["san_pham", "chi_nhanh", "cho_xem"]) delete g[x]; }
+      if (!g.kho && !g.phu_trach && !g.kho_crm && !g.chi_nhanh && !g.cho_xem) throw new Error(`Chưa thay đổi gì: ${u.id} sẽ không còn giới hạn nào. Dùng lệnh bo-gioi-han nếu đúng ý.`);
+      if (!g.kho && (g.chi_nhanh || g.cho_xem)) throw new Error(`Chưa thay đổi gì: ${u.id} chưa có giới hạn kho, --chi-nhanh và --cho-xem chỉ dùng kèm --kho.`);
+      if (all && set.chi_nhanh && !set.kho && g.san_pham !== all.san_pham) throw new Error(`Chưa thay đổi gì: kho của ${u.id} thuộc ${PRODUCTS[g.san_pham].name}, khác sản phẩm đang tra. Nêu lại cả --kho.`);
+      const lech = all && g.kho && g.chi_nhanh ? g.kho.filter((k) => { const b = all.kho.find((x) => same(x.id, k.id))?.chi_nhanh; return b && !g.chi_nhanh.some((c) => same(c.id, b)); }) : [];
+      if (lech.length) throw new Error(`Chưa thay đổi gì: kho ${lech.map((k) => k.ma).join(", ")} thuộc chi nhánh khác với chi nhánh của ${u.id} (${g.chi_nhanh.map((c) => c.ma || c.ten).join(", ")}). Nêu lại cả --kho và --chi-nhanh.`);
+      const x = Object.fromEntries(["san_pham", "kho", "chi_nhanh", "cho_xem", "phu_trach", "kho_crm"].filter((k) => g[k]).map((k) => [k, g[k]]));
+      if (!validLimit(x)) throw new Error("Chưa thay đổi gì: tên, mã hoặc id có ký tự không hợp lệ, hoặc danh sách bị trùng.");
+      next.set(u.id, x);
+    }
+    for (const [k, what] of [["kho", "Kho"], ["chi_nhanh", "Chi nhánh"], ["kho_crm", "Kho CRM"]]) for (const p of set[k] || []) out(`${what} ${p.ma} ${p.ten} (id ${p.id})`.replace(/ {2,}/g, " "));
+    if (set.phu_trach) out(`Người phụ trách trên CRM: ${set.phu_trach.join(", ")}`);
+    if (users_.some((u) => next.get(u.id).kho && !next.get(u.id).chi_nhanh)) out("LƯU Ý: không giới hạn chi nhánh, nên phiếu kho được ghi vào bất kỳ chi nhánh nào, không xem được công nợ và không lập được chứng từ mua, bán, thu, chi.");
+    const can = (u) => { const r = effectiveRole(u, roles()); return (h, x) => !!r && roleAllows(r, h, x); };
+    const moi = (u) => (next.get(u.id).cho_xem || []).filter((x) => !(validLimit(u.gioi_han) && u.gioi_han.cho_xem?.includes(x)));
+    for (const u of users_) {
+      if (moi(u).length) out(`LƯU Ý: ${u.id} ${u.ten} sẽ thấy số liệu của CẢ CÔNG TY về: ${moi(u).map((x) => SCOPES[x]).join("; ")}.`);
+      const thieu = (next.get(u.id).cho_xem || []).filter((x) => !can(u)("xem", x));
+      if (thieu.length) out(`LƯU Ý: vai trò của ${u.id} chưa có quyền xem ${thieu.join(", ")} nên phần này chưa có tác dụng.`);
+    }
+    const mo = users_.filter((u) => moi(u).length || (limitLabel(u) && widens(u.gioi_han, next.get(u.id), can(u))));
     if (mo.length && !o["xac-nhan"]) {
-      for (const u of mo) out(`${u.id} ${u.ten}: đang là ${limitLabel(u)}`);
-      out(`\nGiới hạn mới RỘNG hơn giới hạn đang có của những người trên${mo.some((u) => validLimit(u.gioi_han) && !u.gioi_han.chi_nhanh && g.chi_nhanh) ? " (thêm chi nhánh là mở quyền xem công nợ của chi nhánh đó)" : ""}. CHƯA đổi gì. Chạy lại đúng lệnh này kèm --xac-nhan để áp dụng.`);
+      for (const u of mo) {
+        const g = next.get(u.id), them = limitLabel(u) && validLimit(u.gioi_han) ? usable(u, g).filter((x) => !usable(u, u.gioi_han).includes(x)) : [];
+        out(`${u.id} ${u.ten}: đang là ${limitLabel(u) || "không giới hạn"}${them.length ? `\n  Sẽ dùng thêm được: ${them.join("; ")}` : ""}`);
+      }
+      out("\nGiới hạn mới RỘNG hơn hiện nay hoặc mở số liệu của cả công ty cho những người trên. CHƯA đổi gì. Chạy lại đúng lệnh này kèm --xac-nhan để áp dụng.");
       return 2;
     }
-    each(list, (u) => {
+    each(users_, (u) => {
+      const g = next.get(u.id);
       store.setLimit(u.id, g, u.gioi_han);
       logLimit("gioi_han", u, g);
       const l = usable(u, g);
@@ -487,21 +563,29 @@ export function run(argv, store = new UserStore(dataDir())) {
       break;
     }
 
-    case "kho": return misaPlaces().then(({ san_pham, kho, chi_nhanh }) => {
-      const cn = (id) => { const c = chi_nhanh.find((x) => same(x.id, id)); return c ? c.ma || c.ten : id; };
-      out(`Theo ${PRODUCTS[san_pham].name}\n`);
-      table([["MÃ KHO", "TÊN KHO", "CHI NHÁNH", "ID"], ...kho.map((k) => [clean(k.ma), k.ten, clean(cn(k.chi_nhanh)), clean(k.id)])]);
-      out();
-      table([["MÃ CHI NHÁNH", "TÊN CHI NHÁNH", "ID"], ...chi_nhanh.map((c) => [clean(c.ma), c.ten, clean(c.id)])]);
+    case "kho": return (async () => {
+      const ke_toan = LIMIT_PRODUCTS.some((c) => configured(c).ok), crm = configured("AMISCRM").ok;
+      if (ke_toan || !crm) {
+        const { san_pham, kho, chi_nhanh } = await misaPlaces();
+        const cn = (id) => { const c = chi_nhanh.find((x) => same(x.id, id)); return c ? c.ma || c.ten : id; };
+        out(`Theo ${PRODUCTS[san_pham].name}\n`);
+        table([["MÃ KHO", "TÊN KHO", "CHI NHÁNH", "ID"], ...kho.map((k) => [clean(k.ma), k.ten, clean(cn(k.chi_nhanh)), clean(k.id)])]);
+        out();
+        table([["MÃ CHI NHÁNH", "TÊN CHI NHÁNH", "ID"], ...chi_nhanh.map((c) => [clean(c.ma), c.ten, clean(c.id)])]);
+      }
+      if (crm) {
+        out("\nTheo AMIS CRM (mã riêng, dùng cho --kho-crm)\n");
+        try { table([["MÃ KHO CRM", "TÊN KHO", "ID"], ...(await crmStocks()).map((k) => [clean(k.ma), k.ten, clean(k.id)])]); } catch (e) { out(clean(e.message)); if (!ke_toan) return 1; }
+      }
       return 0;
-    });
+    })();
     case "gioi-han": return setLimits();
     case "bo-gioi-han": {
       const list = users(a[0]), khong = list.filter((u) => !limitLabel(u));
-      if (khong.length) throw new Error(`Chưa thay đổi gì: ${khong.map((u) => u.id).join(", ")} không có giới hạn kho, chi nhánh.`);
+      if (khong.length) throw new Error(`Chưa thay đổi gì: ${khong.map((u) => u.id).join(", ")} không có giới hạn nào.`);
       if (!o["xac-nhan"]) {
         for (const u of list) out(`${u.id} ${u.ten} (${u.vai_tro}): đang là ${limitLabel(u)}`);
-        out("\nBỏ giới hạn thì những người trên được làm mọi việc vai trò cho phép, trên TẤT CẢ kho và chi nhánh.\nCHƯA bỏ. Chạy lại đúng lệnh này kèm --xac-nhan để bỏ.");
+        out("\nBỏ giới hạn thì những người trên được làm mọi việc vai trò cho phép, trên TẤT CẢ kho, chi nhánh và khách hàng.\nCHƯA bỏ. Chạy lại đúng lệnh này kèm --xac-nhan để bỏ.");
         return 2;
       }
       each(list, (u) => { store.setLimit(u.id, null, u.gioi_han); logLimit("bo_gioi_han", u); out(`Đã bỏ giới hạn của ${u.id} ${u.ten} (trước là ${limitLabel(u)}).`); });
