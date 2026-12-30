@@ -1,6 +1,11 @@
 // Goi HTTP toi MISA: timeout, retry an toan cho lenh doc, gioi han toc do, che du lieu nhay cam.
 // Luu y: stdout la kenh MCP stdio, khong bao gio console.log o day (chi dung stderr neu can).
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { secretValues } from "./config.js";
+
+// Node mac dinh chi cho 250 ms cho moi dia chi khi ten mien co ca IPv4 va IPv6. May chu khong co IPv6 ma rot mot goi tin
+// la bao ETIMEDOUT ngay (do that 30/12/2026: 7/190 lan hong; cho 5 giay: 0/188).
+setDefaultAutoSelectFamilyAttemptTimeout(5000);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
