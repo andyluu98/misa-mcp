@@ -196,9 +196,9 @@ Nội dung không nêu trong lệnh được giữ nguyên; ghi `khong` để b�
 
 Các chức năng khác bị chặn vì dữ liệu của MISA không tách được theo kho. Khi công việc yêu cầu, quản trị mở từng nghiệp vụ bằng `--cho-xem`: nhân viên xem được số liệu của **toàn công ty** đối với nghiệp vụ đó. Ví dụ, thủ kho lập phiếu nhập cần `doi_tuong` để tra mã nhà cung cấp. Máy chủ ép kho vào lệnh gửi tới MISA, sau đó kiểm tra lại từng dòng trả về; dòng không xác định được kho thì không hiển thị.
 
-**Giới hạn trên CRM.** Nhân viên chỉ xem, sửa, xóa được khách hàng, liên hệ, đơn hàng do người trong `--phu-trach` phụ trách; bản ghi mới được tự gán người phụ trách. Tên phải trùng khớp với tên trên CRM; lệnh `thu-ket-noi` liệt kê các tên hiện có. CRM chỉ ghi nhận người phụ trách bằng tên, vì vậy hai người dùng không được trùng tên và phải chạy lại lệnh khi đổi tên. Nhân viên kinh doanh chưa đặt `--phu-trach` xem được toàn bộ khách hàng.
+**Giới hạn trên CRM.** Nhân viên chỉ xem, sửa, xóa được khách hàng, liên hệ, đơn hàng do người trong `--phu-trach` phụ trách; bản ghi mới được tự gán người phụ trách. Tên phải trùng khớp với tên trên CRM; lệnh `thu-ket-noi` liệt kê các tên hiện có. CRM chỉ ghi nhận người phụ trách bằng tên, vì vậy hai người dùng không được trùng tên và phải chạy lại lệnh khi đổi tên. Khách hàng và liên hệ trong đơn hàng phải ghi bằng mã, không ghi bằng tên. Nhân viên kinh doanh chưa đặt `--phu-trach` xem được toàn bộ khách hàng.
 
-Đối với nhân viên mới, đặt giới hạn trước khi bàn giao mã cá nhân. Mở rộng hoặc bỏ giới hạn cần `--xac-nhan`. Khi đổi vai trò, giới hạn được giữ nguyên. Khi đổi mã kho trên MISA, chạy lại lệnh `gioi-han` cho những người được giao kho đó; trong lúc chưa cập nhật, hệ thống không cho người đó lập phiếu. Trước khi quay về phiên bản phần mềm chưa có chức năng này, phải khóa các tài khoản đang bị giới hạn vì phiên bản cũ không đọc được giới hạn.
+Đối với nhân viên mới, đặt giới hạn trước khi bàn giao mã cá nhân. Người bị giới hạn chi nhánh bỏ trống tài khoản ngân hàng, hợp đồng và đơn hàng tham chiếu; kế toán chọn khi lập chứng từ trên AMIS. Mở rộng hoặc bỏ giới hạn cần `--xac-nhan`. Khi đổi vai trò, giới hạn được giữ nguyên. Khi đổi mã kho trên MISA, chạy lại lệnh `gioi-han` cho những người được giao kho đó; trong lúc chưa cập nhật, hệ thống không cho người đó lập phiếu. Trước khi quay về phiên bản phần mềm chưa có chức năng này, phải khóa các tài khoản đang bị giới hạn vì phiên bản cũ không đọc được giới hạn.
 
 ### Tra cứu
 
@@ -246,7 +246,7 @@ Chứng từ do nhân viên gửi chưa vào sổ ngay. AMIS Kế toán lưu th�
 
 Không gửi lại chứng từ khi chưa thấy trong danh sách chứng từ: gửi lại tạo ra hai đề nghị trùng nhau. Danh mục (kho, hàng hóa, khách hàng) vào phần mềm sau khoảng một phút, không cần thao tác này.
 
-Quy trình đã được kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử với phiếu nhập kho và chứng từ bán dịch vụ. Các loại chứng từ khác cần chạy thử trước khi triển khai.
+Quy trình đã được kiểm chứng ngày 30/12/2026 trên AMIS Kế toán dùng thử với phiếu nhập kho (gồm hàng nhập theo đơn vị quy đổi) và chứng từ bán dịch vụ. Các loại chứng từ khác cần chạy thử trước khi triển khai.
 
 Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
 

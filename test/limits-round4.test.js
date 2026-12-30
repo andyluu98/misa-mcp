@@ -193,3 +193,13 @@ test("15. kiem thu khong the goi ra ngoai: ket noi trong tien trinh, tien trinh 
   await assert.rejects(startMcp({ MISA_BASE_URL: "https://misa.example/apis" }), /Dung kiem thu/);
   for (const f of fs.readdirSync(path.join(ROOT, "test")).filter((x) => x.endsWith(".test.js"))) assert.match(fs.readFileSync(path.join(ROOT, "test", f), "utf8"), /^import .*"\.\/(no-network|helpers|server-helpers)\.js"/m, f);
 });
+test("CRM: ghi co is_deleted la xoa, can quyen xoa; doanh so khong ghi cho nguoi ngoai nhom", async () => {
+  const c = await join("kinh-doanh"), n = crm.sent.length;
+  for (const x of [{ is_deleted: true }, { Is_Deleted: 1 }, { isDeleted: "true" }, { them: { is_deleted: true } }, { them: JSON.stringify([{ is_deleted: true }]) }]) {
+    const r = await crmW(c, 18, [{ id: 1, ...x }]); assert.equal(r.denied, true, JSON.stringify([x, r]).slice(0, 300)); assert.match(r.error, /không có quyền xóa/);
+  }
+  assert.equal((await crmW(c, 18, [{ id: 1, is_deleted: false, phone: "1" }])).needs_confirmation, true); assert.equal(crm.sent.length, n); await c.close();
+  const d = await join("kinh-doanh", { phu_trach: [AN] });
+  await crmNo(d, 23, [{ sale_order_no: "DH-MOI", recorded_sale_users_name: BINH }], /doanh số/);
+  assert.equal((await crmW(d, 23, [{ sale_order_no: "DH-MOI", recorded_sale_users_name: AN }])).needs_confirmation, true); await d.close();
+});

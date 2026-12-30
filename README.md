@@ -48,7 +48,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
 - **Không lưu token xuống đĩa.** Token chỉ nằm trong bộ nhớ, được lấy lại khi hết hạn hoặc bị từ chối; nhiều lệnh đồng thời chỉ đăng nhập một lần. Có giới hạn tốc độ phía máy khách cho các API MISA giới hạn 10 lần/phút; khi phải chờ quá 5 giây, MCP trả thông báo "thử lại sau N giây" thay vì treo.
-- **Kiểm thử tự động.** `npm test` chạy 602 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
+- **Kiểm thử tự động.** `npm test` chạy 620 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
 - **Khuyến nghị:** vận hành thử trên dữ liệu kiểm thử hoặc tài khoản dùng thử trước khi kết nối dữ liệu chính thức.
 
 ## 4. Yêu cầu
@@ -135,7 +135,7 @@ sudo misa-quan-ly --cong-ty congtyb thu-ket-noi
 
 Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
 
-Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho và chứng từ bán dịch vụ gửi qua API đã được lập và ghi sổ trên AMIS Kế toán dùng thử. Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng.
+Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho và chứng từ bán dịch vụ gửi qua API đã được lập và ghi sổ trên AMIS Kế toán dùng thử, số lượng tồn kho thay đổi đúng kể cả khi nhập theo đơn vị quy đổi. Giới hạn theo người phụ trách trên CRM mới kiểm thử với dữ liệu mô phỏng.
 
 Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
 

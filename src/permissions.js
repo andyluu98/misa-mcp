@@ -373,6 +373,13 @@ function checkTenantPath(matches, path) {
 }
 // Tep hoa don (PDF, XML, ZIP) chua san don gia: khong loc duoc nen vai tro an gia khong duoc tai.
 const PRICE_FILES = new Set(["MEINVOICEBOT:13", "MEINVOICEBOT:14"]);
+// CRM: ghi co is_deleted la xoa ban ghi, khong phai sua. Tim ca trong doi tuong long nhau va JSON trong chuoi.
+function setsDeleted(v, depth = 0) {
+  if (typeof v === "string" && /^\s*["[{]/.test(v)) { try { v = JSON.parse(v); } catch { return /deleted/i.test(v); } }
+  if (!v || typeof v !== "object") return false;
+  if (depth > 20) return true;
+  return Object.entries(v).some(([k, x]) => (/^is_?deleted$/.test(fold(k).trim()) ? ![undefined, null, "", 0, "0", false, "false"].includes(x) : setsDeleted(x, depth + 1)));
+}
 export function authorizeCall(role, { code, method, path, matches, body, read, query, headers }) {
   for (const h of Object.keys(headers || {})) if (!HEADERS_OK.has(h.toLowerCase())) throw new PermissionError(`Không được đặt header "${h.slice(0, 40)}" ở chế độ máy chủ.`);
   // Ma so thue phai la ma da cau hinh: nhan vien khong tu doi sang phap nhan khac.
@@ -393,6 +400,7 @@ export function authorizeCall(role, { code, method, path, matches, body, read, q
   if (matches.some((ep) => ENDPOINT_SCOPE.get(ep.id) === BODY)) {
     need.push(...bodyRequirements(path, body));
   }
+  if (code === "AMISCRM" && !read && setsDeleted(body)) need.push(...need.filter(([a]) => a === "ghi").map(([, s]) => ["xoa", s]));
   if (code === "AMISKT" || code === "ASP") {
     // Khong cho doi sang ma cong ty khac voi cau hinh cua may chu.
     const org = code === "AMISKT" ? amisktOrgCode() : env("ASP_ORG_CODE", DEFAULT_ORG_CODE);

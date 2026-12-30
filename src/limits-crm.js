@@ -128,11 +128,12 @@ function checkFields(g, res, it, label) {
       if (!/^[a-z0-9_]+$/.test(k)) throw deny(g, `${label} có trường "${name}" không hợp lệ: tên trường chỉ gồm chữ thường không dấu, chữ số và dấu gạch dưới.`);
       if (empty(v)) continue;
       if (isOwnerKey(k) && !(top && k === "owner_name")) throw deny(g, `${label} có trường chủ sở hữu "${name}" không được phép. Chỉ dùng owner_name ở cấp ngoài cùng.`);
+      if (/^recorded_sale_users?/.test(k) && !inTeam(g, v)) throw deny(g, `${label}.${name}: doanh số chỉ được ghi nhận cho người thuộc danh sách phụ trách.`);
       if (REF_LIKE.test(k) && !ITEM_OK.includes(k) && !(top && (k === "id" || SELF[res].includes(k) || LINKS[res].some(([x]) => x === k)))) throw deny(g, `${label}.${name} trỏ tới khách hàng, liên hệ, đơn hàng hoặc hồ sơ khác mà hệ thống không kiểm được thuộc ai. Bỏ trường này.`);
       checkStock(g, k, v, label);
     }
     top = false;
-  }, /owner|stock|account|contact|order|kho|id/);
+  }, /owner|stock|account|contact|order|kho|id|recorded/);
   if (!done) throw deny(g, `${label} có nội dung không đọc được nên không kiểm được phạm vi.`);
 }
 function setOwner(g, it, label, create) {
