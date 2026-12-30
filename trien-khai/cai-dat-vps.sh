@@ -67,7 +67,14 @@ rm -rf "$APP/src.moi"
 cp -r "$SRC/src" "$APP/src.moi"
 install -m 0644 "$SRC/package.json" "$SRC/package-lock.json" "$SRC/LICENSE" "$APP/"
 ( cd "$APP" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund )
-rm -rf "$APP/src" && mv "$APP/src.moi" "$APP/src"
+# Thử bản mới với danh sách nhân viên và vai trò đang dùng TRƯỚC khi thay. Không đọc được thì dừng, bản cũ vẫn chạy.
+if [ -f "$ETC/misa.env" ] && [ -f "$DATA/nhan-vien.json" ]; then
+  chmod -R u=rwX,go=rX "$APP/src.moi"
+  ( cd / && runuser -u "$USR" -- env MISA_ENV_FILE="$ETC/misa.env" /usr/bin/node "$APP/src.moi/admin.js" vai-tro >/dev/null ) \
+    || die "Bản mới không đọc được danh sách nhân viên hoặc vai trò hiện có (lý do ở dòng trên). Chưa thay bản đang chạy."
+fi
+if [ -d "$APP/src" ]; then rm -rf "$APP/src.cu"; mv "$APP/src" "$APP/src.cu"; fi
+mv "$APP/src.moi" "$APP/src"
 chown -R root:root "$APP" && chmod -R u=rwX,go=rX "$APP"
 
 say "4/7 Tạo tệp cấu hình"
@@ -76,7 +83,11 @@ if [ ! -f "$ETC/misa.env" ]; then
     printf '\n# Chế độ máy chủ\nMISA_PUBLIC_URL=https://%s\nMISA_HOST=127.0.0.1\nMISA_PORT=%s\nMISA_DATA_DIR=%s\n' "$DOMAIN" "$PORT" "$DATA"
   } > "$ETC/misa.env"
 else
-  grep -q "^MISA_PUBLIC_URL=https://$DOMAIN\$" "$ETC/misa.env" || echo "LƯU Ý: $ETC/misa.env đã có và khai báo tên miền khác. Kiểm lại dòng MISA_PUBLIC_URL."
+  if ! grep -q "^MISA_PUBLIC_URL=https://$DOMAIN\$" "$ETC/misa.env"; then
+    ( umask 077; cp "$ETC/misa.env" "$ETC/misa.env.cu-$(date +%y%m%d-%H%M%S)" )
+    if grep -q '^MISA_PUBLIC_URL=' "$ETC/misa.env"; then sed -i "s|^MISA_PUBLIC_URL=.*|MISA_PUBLIC_URL=https://$DOMAIN|" "$ETC/misa.env"; else printf '\nMISA_PUBLIC_URL=https://%s\n' "$DOMAIN" >> "$ETC/misa.env"; fi
+    echo "Đã đổi địa chỉ công khai sang https://$DOMAIN. Nhân viên phải gỡ connector cũ và thêm lại bằng địa chỉ mới."
+  fi
 fi
 chown root:"$USR" "$ETC/misa.env" && chmod 0640 "$ETC/misa.env"
 
@@ -218,13 +229,14 @@ systemctl enable --now misa-mcp-khoi-dong-lai.timer >/dev/null 2>&1
 systemctl restart misa-mcp
 systemctl enable caddy >/dev/null 2>&1; systemctl restart caddy
 sleep 3
-systemctl is-active --quiet misa-mcp || { journalctl -u misa-mcp -n 20 --no-pager; die "Dịch vụ không khởi động được, xem thông báo ở trên."; }
+systemctl is-active --quiet misa-mcp || { journalctl -u misa-mcp -n 20 --no-pager; [ -d "$APP/src.cu" ] && echo "Quay về bản trước: sudo mv $APP/src $APP/src.hong && sudo mv $APP/src.cu $APP/src && sudo systemctl restart misa-mcp"; die "Dịch vụ không khởi động được, xem thông báo ở trên."; }
 
 cat <<DONE
 
 Đã cài xong. Việc cần làm tiếp:
   1. Điền mã kết nối MISA:        sudo nano $ETC/misa.env
      rồi khởi động lại:           sudo systemctl restart misa-mcp
+     và thử kết nối MISA:         sudo misa-quan-ly thu-ket-noi
   2. Thêm nhân viên:              sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien
   3. Tự kiểm tra an toàn:         sudo misa-kiem-tra-vps
 Địa chỉ nhân viên dán vào Claude:  https://$DOMAIN/mcp

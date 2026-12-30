@@ -95,7 +95,10 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     next();
   });
   app.locals.expectedHost = cfg.publicUrl.host;
-  app.get("/healthz", (_req, res) => res.json({ ok: true }));
+  // Cho dich vu giam sat ben ngoai: 503 khi kho nhan vien hoac tep vai tro hong (luc do khong ai dung duoc du tien trinh van chay).
+  app.get("/healthz", (_req, res) => {
+    try { store.data(); store.roles(); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); }
+  });
 
   const limits = (max, minutes) => ({ rateLimit: { max, windowMs: minutes * 60e3, validate: false } });
   app.use(mcpAuthRouter({

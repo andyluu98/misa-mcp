@@ -66,9 +66,7 @@ test("quan ly: tham so sai thi bao loi, khong doi gi", () => {
   assert.equal(fs.readFileSync(f, "utf8"), truoc);
 });
 test("sua vai tro: xuat mau, tep sai thi kiem-tra bao chua dat, tep dung thi dung ngay", () => {
-  assert.equal(cli("xuat-vai-tro").status, 0);
-  assert.equal(cli("xuat-vai-tro").status, 1); // khong ghi de
-  const f = path.join(dir, "vai-tro.json"), v = JSON.parse(fs.readFileSync(f, "utf8"));
+  const f = path.join(dir, "vai-tro.json"), v = JSON.parse(cli("xuat-vai-tro").stdout);
   fs.writeFileSync(f, "{hong");
   assert.equal(cli("kiem-tra").status, 1);
   v["truong-phong-kho"] = { ten: "Trưởng phòng kho", xem: ["kho", "ton_kho", "cong_no"], ghi: ["ct_kho"], xoa: [] };
@@ -78,8 +76,14 @@ test("sua vai tro: xuat mau, tep sai thi kiem-tra bao chua dat, tep dung thi dun
   // Tep vai tro rieng bien mat: chan tat ca, khong tu quay ve vai tro mau
   fs.renameSync(f, f + ".giu");
   assert.match(cli("kiem-tra").stdout, /CHƯA ĐẠT .*Không thấy tệp vai trò riêng/);
-  assert.equal(cli("dung-vai-tro-mau").status, 0);
+  assert.equal(cli("dung-vai-tro-mau", "--xac-nhan").status, 1); // nv001 dang giu vai tro rieng: phai chuyen truoc
+  fs.renameSync(f + ".giu", f);
+  assert.equal(cli("doi-vai-tro", "nv001", "thu-kho").status, 0);
+  assert.equal(cli("dung-vai-tro-mau").status, 2); // chua xac nhan thi chua lam
+  assert.equal(cli("dung-vai-tro-mau", "--xac-nhan").status, 0);
   assert.equal(cli("vai-tro").status, 0);
+  assert.equal(fs.existsSync(f), false);
+  assert.ok(fs.readdirSync(path.join(dir, "vai-tro-cu")).length >= 1);
 });
 test("khoa ghi bi bo lai khong chan lenh khoa khan cap", () => {
   const k = path.join(dir, ".khoa-ghi");

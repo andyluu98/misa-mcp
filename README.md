@@ -47,7 +47,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
 - **Không lưu token xuống đĩa.** Token chỉ nằm trong bộ nhớ, được lấy lại khi hết hạn hoặc bị từ chối; nhiều lệnh đồng thời chỉ đăng nhập một lần. Có giới hạn tốc độ phía máy khách cho các API MISA giới hạn 10 lần/phút; khi phải chờ quá 5 giây, MCP trả thông báo "thử lại sau N giây" thay vì treo.
-- **Kiểm thử tự động.** `npm test` chạy 400 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
+- **Kiểm thử tự động.** `npm test` chạy 493 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
 - **Khuyến nghị:** vận hành thử trên dữ liệu kiểm thử hoặc tài khoản dùng thử trước khi kết nối dữ liệu chính thức.
 
 ## 4. Yêu cầu
@@ -114,16 +114,19 @@ claude mcp add misa --scope user -e MISA_ENV_FILE=/duong-dan/misa-mcp/.env -- no
 Khi nhiều nhân viên cùng sử dụng, cài MCP trên VPS của doanh nghiệp thay vì từng máy. API của MISA không phân quyền theo người dùng (MISA xác nhận ngày 29/12/2026), vì vậy MCP đảm nhiệm phần này:
 
 - Mã kết nối MISA chỉ nằm trên máy chủ; mỗi nhân viên có mã cá nhân riêng, khóa được ngay khi nghỉ việc.
-- Năm vai trò mẫu: giám đốc, kế toán trưởng, kế toán viên, thủ kho, kinh doanh; doanh nghiệp tự sửa hoặc thêm vai trò.
-- Nhật ký ghi rõ người thực hiện, thời điểm, lệnh được phép hay bị chặn.
+- Năm vai trò mẫu: giám đốc, kế toán trưởng, kế toán viên, thủ kho, kinh doanh. Doanh nghiệp thêm, sửa vai trò bằng lệnh có bước xem trước; cấp thêm chức năng cho riêng một người theo thời hạn, hết hạn tự thu hồi.
+- Nhật ký ghi rõ người thực hiện, thời điểm, lệnh được phép hay bị chặn, và lịch sử thay đổi quyền.
 - Script cài đặt kèm HTTPS, tường lửa, chống dò mật khẩu và lệnh tự kiểm tra an toàn.
 
 ```bash
 sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
+sudo misa-quan-ly thu-ket-noi
 sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien
 ```
 
 Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
+
+Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập.
 
 Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
 

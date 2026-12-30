@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { PRODUCTS, configured, allowWrite, env } from "./config.js";
+import { PRODUCTS, configured, allowWrite, env, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
 import { request, deepUnwrap, mask } from "./http.js";
 import * as auth from "./auth.js";
 import { isAmisktWrite, prepareBody, verifyWrite, snapshotBefore } from "./amiskt-guard.js";
 import { validateAmisktWrite } from "./amiskt-validate.js";
-import { PermissionError, hidePrices } from "./permissions.js";
+import { PermissionError, hidePrices, hideSalary } from "./permissions.js";
 import { summarizeWrite } from "./audit.js";
 
 // Ngu canh cua lenh dang chay: { server, principal, audit, extra, log }. Che do may ca nhan (stdio): principal = undefined.
@@ -433,6 +433,18 @@ function humanSummary({ code, m, tpl, path_params, query, headers, body }, notes
   return out;
 }
 
+// Tu dien ma cong ty (AMIS Ke toan, ASP) va ma so thue (meInvoice) khi tai lieu MISA yeu cau ma nguoi goi bo trong.
+function fillCompany(code, m, tpl, endpoint, body, headers) {
+  const params = (endpoint ? [endpoint] : routes.get(`${code}|${m}|${tpl.toLowerCase()}`) || []).flatMap((e) => e.params || []);
+  const asks = (where, name) => params.some((p) => p.in === where && String(p.name).toLowerCase() === name);
+  const has = (o, name) => Object.entries(o || {}).some(([k, v]) => k.toLowerCase() === name && v !== undefined && v !== null && v !== "");
+  if (["AMISKT", "ASP"].includes(code) && !auth.isAuthPath(tpl) && asks("body", "org_company_code") && (body === undefined || body === null || (typeof body === "object" && !Array.isArray(body))) && !has(body, "org_company_code")) {
+    body = { ...Object.fromEntries(Object.entries(body || {}).filter(([k]) => k.toLowerCase() !== "org_company_code")), org_company_code: code === "ASP" ? env("ASP_ORG_CODE", DEFAULT_ORG_CODE) : amisktOrgCode() };
+  }
+  if (code === "MEINVOICE" && asks("header", "taxcode") && !has(headers, "taxcode") && env("MEINVOICE_TAXCODE")) headers = { ...headers, TaxCode: env("MEINVOICE_TAXCODE") };
+  return { body, headers };
+}
+
 const SORTED = (o) => (o ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b))) : undefined);
 
 async function callMisa({ endpoint, product, method, path: rawPath, path_params, query, body, headers, confirm_token }, { internal = false } = {}) {
@@ -460,6 +472,7 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
   checkHeaders(headers);
   checkQuery(query);
   body = parseBody(body);
+  ({ body, headers } = fillCompany(code, m, tpl, endpoint, body, headers));
   // API doc kieu POST khong co body bi MISA tu choi 415: gui {} (tinh truoc khi ky/bam), tru API lay token.
   if (m === "POST" && (body === undefined || body === null) && !auth.isAuthPath(tpl)) body = {};
   const filledSync = fillSync(tpl, path_params);
@@ -537,11 +550,15 @@ async function callMisa({ endpoint, product, method, path: rawPath, path_params,
     audit.noi_dung = summarizeWrite(body); // body cuoi cung, sau khi da tu dien chi nhanh va ma cong ty
     calls.getStore().log({ su_kien: "gui_lenh_ghi" }); // khong ghi duoc nhat ky thi khong gui
   }
+  // Lenh ghi: tinh truoc khi gui. Neu tinh sau, quan tri khoa nguoi nay dung luc MISA dang xu ly se lam lenh DA GUI bi bao la chua thuc hien.
+  const hideWrite = read ? null : who()?.filters(code);
   // Chi lenh DOC moi duoc tu thu lai khi loi mang/429/5xx; lenh ghi khong bao gio tu gui lai (tranh trung).
   const res = await request(m, `${PRODUCTS[code].base}${p}${qs}`, { headers: H, body: m === "GET" ? undefined : body, retry: read });
   const data = deepUnwrap(res.data);
   audit.http = res.status;
-  const out = { product: code, method: m, path: p, http_status: res.status, response: !internal && who()?.hidesPrices(code) ? hidePrices(data, code === "AMISCRM") : data };
+  const hide = internal ? null : hideWrite ?? who()?.filters(code);
+  const shown = hide?.gia ? hidePrices(data, code === "AMISCRM") : data;
+  const out = { product: code, method: m, path: p, http_status: res.status, response: hide?.luong ? hideSalary(shown) : shown };
   if (!read && res.status === 0) {
     out.outcome = "UNKNOWN";
     out.warning = "KHÔNG gọi lại; kiểm tra trên MISA trước. Lỗi mạng/hết thời gian chờ: MISA có thể ĐÃ nhận và xử lý lệnh ghi này, gọi lại có thể tạo trùng.";
@@ -585,14 +602,23 @@ const WRITE_FLOW = "Lệnh ghi cần MISA_ALLOW_WRITE=1. Nếu client hỗ trợ
 const ConfirmToken = z.string().max(200).optional().describe("Token nhận được ở bước xem trước của lệnh ghi; chỉ gửi sau khi người dùng đồng ý");
 const Confirm = z.boolean().optional().describe("Tham số CŨ (legacy), bị BỎ QUA hoàn toàn, không có tác dụng gì. Chỉ confirm_token mới cho phép ghi");
 
+const READ_TOOLS = new Set(["misa_status", "misa_list_endpoints", "misa_describe_endpoint", "misa_read_endpoint", "amiskt_get_dictionary", "amiskt_callback_results"]);
+// Goi thu mot API doc bang chinh cau hinh dang dung (lenh quan ly thu-ket-noi). Khong bao gio goi API ghi.
+export function readEndpoint(id, args = {}) {
+  const e = byId.get(id);
+  if (!e?.read) throw new Error(`${id} không phải API đọc.`);
+  return callMisa({ endpoint: e, ...args }, { internal: true });
+}
+
 // Tao mot MCP server. `principal` (users.js) = nhan vien dang goi o che do may chu; bo trong = chay tren may ca nhan, khong phan quyen.
 // `log(ban_ghi)` ghi nhat ky, nem loi neu khong ghi duoc.
 export function createServer({ principal, log = () => {} } = {}) {
 const mcp = new McpServer({ name: "misa-mcp", version: pkg.version });
 const server = {
-  tool: (name, description, schema, handler) => mcp.tool(name, description, schema, (args, extra) => {
+  // Nhan doc/ghi de ung dung biet cong cu nao an toan khi nguoi dung chon "luon cho phep".
+  tool: (name, description, schema, handler) => mcp.tool(name, description, schema, READ_TOOLS.has(name) ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: true }, (args, extra) => {
     const audit = { cong_cu: name };
-    const write = (more) => { if (principal) log({ nguoi: principal.id, ...audit, ...more }); };
+    const write = (more) => { if (principal) log({ nguoi: principal.id, ...principal.tag(), ...audit, ...more }); };
     return calls.run({ server: mcp, principal, audit, extra, log: write }, async () => {
       const out = await handler(args, extra);
       try { write({ su_kien: "ket_qua" }); } catch (e) { process.stderr.write(`[misa-mcp] KHÔNG ghi được nhật ký: ${e.message}\n`); }
@@ -634,6 +660,19 @@ server.tool("misa_describe_endpoint", "Xem chi tiết một API MISA: mô tả, 
   if (!e) return { error: `Không có endpoint ${id}` };
   if (principal && !principal.canSee(e)) throw new PermissionError(`API ${id} không thuộc quyền của vai trò này.`);
   return { ...e, kind: kindOf(e) };
+}));
+
+server.tool("misa_read_endpoint", "Đọc dữ liệu: gọi một API MISA loại ĐỌC theo endpoint id. Không gọi được API ghi. Ưu tiên công cụ này khi chỉ cần xem.", {
+  id: z.string(),
+  path_params: z.record(z.string()).optional().describe("Giá trị cho {tham_so} trong đường dẫn"),
+  query: Query,
+  body: Body,
+  headers: HeadersChecked,
+}, async ({ id, path_params, query, body, headers }) => safe(async () => {
+  const e = byId.get(id);
+  if (!e) throw new Error(`Không có endpoint ${id}`);
+  if (!e.read || ["PUT", "DELETE", "PATCH"].includes(String(e.method).toUpperCase())) throw new Error(`${id} là API ghi. Dùng misa_call_endpoint.`);
+  return callMisa({ endpoint: e, path_params, query, body, headers });
 }));
 
 server.tool("misa_call_endpoint", "Gọi một API MISA theo endpoint id. MCP tự xác thực. " + WRITE_FLOW, {

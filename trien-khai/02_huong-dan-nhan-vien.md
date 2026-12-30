@@ -22,6 +22,8 @@ Dùng tài khoản Team hoặc Enterprise của công ty: người sở hữu t�
 
 Tên nút có thể thay đổi theo phiên bản Claude (đối chiếu tài liệu Claude ngày 30/12/2026).
 
+Connector đã thêm trên claude.ai dùng được luôn trong Claude Desktop khi đăng nhập cùng tài khoản.
+
 ## 2. Kết nối trên Claude Code
 
 ```bash
@@ -39,6 +41,8 @@ Một số yêu cầu thường dùng:
 - "Liệt kê các mặt hàng có tồn kho dưới 10 tại kho Hà Nội."
 - "Lập phiếu xuất kho theo bảng dưới đây, cho tôi xem trước khi gửi."
 - "Danh sách khách hàng còn nợ, sắp xếp từ cao đến thấp."
+
+Khi Claude hỏi quyền dùng công cụ, chỉ chọn "luôn cho phép" với các công cụ đọc (`misa_read_endpoint`, `amiskt_get_dictionary`). Không chọn "luôn cho phép" với `misa_call` và `misa_call_endpoint` vì hai công cụ này ghi được dữ liệu.
 
 Khi yêu cầu thay đổi dữ liệu, Claude hiển thị nội dung sẽ gửi. Đọc kỹ loại chứng từ, số lượng, số tiền rồi mới đồng ý. Mỗi thao tác được ghi nhật ký theo tên người thực hiện.
 

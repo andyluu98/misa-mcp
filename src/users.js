@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { env, REPO_ROOT } from "./config.js";
-import { readRolesFile, authorizeCall, endpointAllowed, roleAllows, roleHidesPrices, PermissionError, SCOPES } from "./permissions.js";
+import { readRolesFile, validateRoles, authorizeCall, endpointAllowed, roleAllows, roleHidesPrices, roleHidesSalary, effectiveRole, activeGrants, hasApi, isScope, ACTION_IDS, ACTION_NAMES, DEFAULT_ROLES, PermissionError, SCOPES } from "./permissions.js";
 
 export const dataDir = () => path.resolve(env("MISA_DATA_DIR", path.join(REPO_ROOT, "du-lieu")));
 export const sha256 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
@@ -78,9 +78,44 @@ export class UserStore {
     else if (custom) throw new Error(`Không thấy tệp vai trò riêng của công ty (${this.rolesFile}). Khôi phục tệp từ bản sao lưu, hoặc chạy lệnh dung-vai-tro-mau.`);
     return this.readRoles(this.rolesFile);
   }
+  backupRoles() {
+    if (!fs.existsSync(this.rolesFile)) return null;
+    const f = path.join(this.dir, "vai-tro-cu", `vai-tro_${new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}_${crypto.randomBytes(2).toString("hex")}.json`);
+    writePrivate(f, fs.readFileSync(this.rolesFile, "utf8"));
+    return f;
+  }
+  // Ai dang giu cac vai tro khong con trong bo moi (tinh ca nguoi da khoa: neu sau nay tao lai dung ma do, ho se vo tinh co quyen).
+  static orphans(users, roles) { return users.filter((u) => !Object.prototype.hasOwnProperty.call(roles, u.vai_tro)); }
+  static keepHolders(users, roles) {
+    const lost = UserStore.orphans(users, roles);
+    if (lost.length) throw new Error(`Vai trò còn người giữ nên chưa bỏ được: ${lost.map((u) => `${u.id} (${u.vai_tro})`).join(", ")}. Chuyển họ sang vai trò khác trước: doi-vai-tro ${lost.map((u) => u.id).join(",")} <mã vai trò>.`);
+  }
   useDefaultRoles() {
-    if (fs.existsSync(this.rolesFile)) throw new Error(`Tệp ${this.rolesFile} vẫn còn. Chuyển tệp đi nơi khác trước.`);
-    this.update((d) => { d.vai_tro_rieng = false; });
+    return this.update((d) => {
+      UserStore.keepHolders(d.nhan_vien, DEFAULT_ROLES);
+      const old = this.backupRoles();
+      fs.rmSync(this.rolesFile, { force: true });
+      d.vai_tro_rieng = false;
+      return old;
+    });
+  }
+  // Sua bo vai tro: kiem dung sai va nguoi dang giu TRUOC khi ghi, giu ban cu. Sai thi bo vai tro dang chay khong doi gi.
+  // `fn(roles)` tra ve bo moi. `expect` = bo quan tri da xem truoc: khac di (co nguoi vua sua) thi dung lai.
+  changeRoles(fn, { allowBroken = false } = {}) {
+    return this.update((d) => {
+      let cur = {};
+      try { cur = structuredClone(d.vai_tro_rieng || fs.existsSync(this.rolesFile) ? this.rolesStrict() : DEFAULT_ROLES); } catch (e) { if (!allowBroken) throw e; }
+      const next = validateRoles(fn(structuredClone(cur)));
+      UserStore.keepHolders(d.nhan_vien, next);
+      this.backupRoles();
+      writePrivate(this.rolesFile, JSON.stringify(next, null, 2) + "\n");
+      d.vai_tro_rieng = true;
+      return { cu: cur, moi: next };
+    });
+  }
+  rolesStrict() {
+    if (!fs.existsSync(this.rolesFile)) throw new Error(`Không thấy tệp vai trò riêng của công ty (${this.rolesFile}).`);
+    return readRolesFile(this.rolesFile);
   }
   get(id) { return this.data().nhan_vien.find((u) => u.id === id) || null; }
 
@@ -142,17 +177,22 @@ export class UserStore {
 
   static newCode(id) { return `misa_${id}_${crypto.randomBytes(32).toString("base64url")}`; }
 
-  add({ ten, vai_tro, het_han }) {
+  static cleanName(ten) {
     ten = String(ten || "").replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ").trim();
     if (!ten || ten.length > 80) throw new Error("Tên nhân viên phải có từ 1 đến 80 ký tự.");
-    this.checkRole(vai_tro);
-    return this.update((d) => {
+    return ten;
+  }
+  add(p) { return this.addMany([p])[0]; }
+  // Them ca danh sach trong mot lan ghi: sai mot dong thi khong them ai.
+  addMany(list) {
+    const rows = list.map(({ ten, vai_tro, het_han }) => { this.checkRole(vai_tro); return { ten: UserStore.cleanName(ten), vai_tro, het_han }; });
+    return this.update((d) => rows.map(({ ten, vai_tro, het_han }) => {
       const n = d.nhan_vien.reduce((a, u) => Math.max(a, Number(/^nv(\d+)$/.exec(u.id)?.[1] || 0)), 0) + 1;
       const id = `nv${String(n).padStart(3, "0")}`;
       const code = UserStore.newCode(id);
       d.nhan_vien.push({ id, ten, vai_tro, ma_bam: sha256(code), het_han, khoa: false, phien_ban: 1, tao_luc: new Date().toISOString() });
       return { id, code };
-    });
+    }));
   }
   edit(id, fn) {
     return this.update((d) => {
@@ -162,7 +202,32 @@ export class UserStore {
     });
   }
   checkRole(r) { if (!Object.prototype.hasOwnProperty.call(this.roles(), r)) throw new Error(`Không có vai trò "${r}". Chọn một trong: ${Object.keys(this.roles()).join(", ")}.`); }
-  setRole(id, r) { this.checkRole(r); return this.edit(id, (u) => { u.vai_tro = r; }); }
+  // Doi vai tro thi bo het quyen them: quyen do cap cho cong viec cu.
+  setRole(id, r) { this.checkRole(r); return this.edit(id, (u) => { const cu = u.vai_tro; u.vai_tro = r; delete u.quyen_them; return cu; }); }
+  rename(id, ten) { ten = UserStore.cleanName(ten); return this.edit(id, (u) => { const cu = u.ten; u.ten = ten; return cu; }); }
+  extend(id, het_han) { return this.edit(id, (u) => { const cu = u.het_han; u.het_han = het_han; return cu; }); }
+  grant(id, { hanh_dong, nghiep_vu, het_han, ly_do }) {
+    if (!ACTION_IDS.includes(hanh_dong)) throw new Error(`Hành động phải là một trong: ${ACTION_IDS.join(", ")}.`);
+    if (!isScope(nghiep_vu)) throw new Error(`Không có nghiệp vụ "${nghiep_vu}". Xem danh sách: nghiep-vu.`);
+    if (!hasApi(hanh_dong, nghiep_vu)) throw new Error(`MISA không có API để ${ACTION_NAMES[hanh_dong]} "${SCOPES[nghiep_vu]}" nên quyền này không có tác dụng.`);
+    const roles = this.roles();
+    return this.edit(id, (u) => {
+      if (u.khoa) throw new Error(`${id} đang bị khóa. Mở khóa trước khi cấp quyền.`);
+      if (!Object.prototype.hasOwnProperty.call(roles, u.vai_tro)) throw new Error(`Vai trò của ${id} không còn tồn tại.`);
+      if (roleAllows(roles[u.vai_tro], hanh_dong, nghiep_vu)) throw new Error(`Vai trò "${roles[u.vai_tro].ten}" của ${id} đã có sẵn quyền này.`);
+      // Don luon ban ghi het han hoac hong; cap lai cung mot quyen thi thay han.
+      u.quyen_them = [...activeGrants(u).filter((g) => !(g.hanh_dong === hanh_dong && g.nghiep_vu === nghiep_vu)), { hanh_dong, nghiep_vu, cho_vai_tro: u.vai_tro, het_han, ly_do }];
+    });
+  }
+  revoke(id, hanh_dong, nghiep_vu) {
+    return this.edit(id, (u) => {
+      const old = Array.isArray(u.quyen_them) ? u.quyen_them : [];
+      const keep = hanh_dong ? old.filter((g) => !(g?.hanh_dong === hanh_dong && g?.nghiep_vu === nghiep_vu)) : [];
+      if (keep.length === old.length) throw new Error(`${id} không có quyền thêm này. Quyền thuộc vai trò thì đổi vai trò hoặc sửa vai trò.`);
+      if (keep.length) u.quyen_them = keep; else delete u.quyen_them;
+      return old.filter((g) => !keep.includes(g));
+    });
+  }
   // Khoa, cap lai ma: tang phien_ban de moi token da cap truoc do mat hieu luc.
   setLocked(id, v) { return this.edit(id, (u) => { u.khoa = v; u.phien_ban++; }); }
   reissue(id, het_han) {
@@ -184,11 +249,20 @@ export class Principal {
     if (why) throw new PermissionError(why + " Liên hệ quản trị của công ty.");
     return u;
   }
-  role() { return this.store.roles()[this.user().vai_tro]; }
-  describe() { const u = this.user(), r = this.role(); return { ten: u.ten, vai_tro: r.ten, duoc_xem: list(r, "xem"), duoc_ghi: list(r, "ghi"), duoc_xoa: list(r, "xoa"), ma_het_han: u.het_han.slice(0, 10) }; }
+  role() { return effectiveRole(this.user(), this.store.roles()); }
+  // Vai tro va quyen them dang dung, de nhat ky giai thich duoc vi sao mot lenh duoc phep. Khong nem loi khi nguoi do vua bi khoa.
+  tag() {
+    try {
+      const u = this.store.get(this.id), g = activeGrants(u);
+      return { vai_tro: u.vai_tro, quyen_them: g.length ? g.map((x) => `${x.hanh_dong} ${x.nghiep_vu}`) : undefined };
+    } catch { return {}; }
+  }
+  describe() { const u = this.user(), r = this.role(); return { ten: u.ten, vai_tro: r.ten, duoc_xem: list(r, "xem"), duoc_ghi: list(r, "ghi"), duoc_xoa: list(r, "xoa"), ma_het_han: vnDay(u.het_han), quyen_them_tam_thoi: activeGrants(u).map((g) => `${ACTION_NAMES[g.hanh_dong]}: ${SCOPES[g.nghiep_vu]} (đến hết ${vnDay(g.het_han)})`) }; }
   authorize(call) { return authorizeCall(this.role(), call); }
   canSee(ep) { return endpointAllowed(this.role(), ep); }
   need(action, scope) { if (!roleAllows(this.role(), action, scope)) throw new PermissionError(`Vai trò "${this.role().ten}" không được dùng công cụ này: ${SCOPES[scope]}.`); }
-  hidesPrices(code) { return roleHidesPrices(this.role(), code); }
+  // Cac bo loc phai ap len du lieu tra ve cho nguoi nay.
+  filters(code) { const r = this.role(); return { gia: roleHidesPrices(r, code), luong: roleHidesSalary(r) }; }
 }
+export const vnDay = (iso) => new Date(Date.parse(iso) + 7 * 3600e3).toISOString().slice(0, 10);
 const list = (r, a) => (r[a]?.includes("*") ? ["Tất cả"] : (r[a] || []).map((s) => SCOPES[s]));

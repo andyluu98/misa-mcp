@@ -51,14 +51,27 @@ sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
 
 Script thực hiện: cài Node.js và Caddy từ kho chính thức, tạo tài khoản hệ thống riêng cho dịch vụ, cấp chứng chỉ HTTPS tự động, bật tường lửa, chống dò mật khẩu SSH, tự cài bản vá bảo mật và khởi động dịch vụ. Trong tệp cấu hình Caddy, script chỉ ghi đè tệp do chính nó tạo ra; nếu máy đã có trang web khác, script dừng lại.
 
-Khai báo thông tin kết nối MISA rồi khởi động lại dịch vụ:
+Khai báo thông tin kết nối MISA, khởi động lại dịch vụ và thử kết nối:
 
 ```bash
 sudo nano /etc/misa-mcp/misa.env
 sudo systemctl restart misa-mcp
+sudo misa-quan-ly thu-ket-noi
 ```
 
-Chỉ điền các sản phẩm sẽ sử dụng. Giữ `MISA_ALLOW_WRITE=0` trong giai đoạn vận hành thử để toàn hệ thống ở chế độ chỉ xem; chuyển thành `1` khi đã sẵn sàng cho phép ghi dữ liệu.
+Chỉ điền các sản phẩm sẽ sử dụng:
+
+| Sản phẩm | Thông tin cần có | Nơi lấy |
+|---|---|---|
+| AMIS Kế toán | `AMISKT_CLIENT_ID`, `AMISKT_ACCESS_CODE` | ClientID trên MISA Developer; mã kết nối do quản trị tạo trong AMIS Kế toán |
+| meInvoice | `MEINVOICE_CLIENT_ID`, `MEINVOICE_CLIENT_SECRET`, mã số thuế, tài khoản, mật khẩu | MISA Developer; tài khoản meInvoice của công ty |
+| Xử lý hóa đơn | `XLHD_CLIENT_ID`, mã số thuế, tài khoản, mật khẩu | MISA Developer; tài khoản Xử lý hóa đơn |
+| AMIS CRM | `CRM_API_KEY`, `CRM_APP_ID`, `CRM_CONNECT_CODE` | Khóa API trên MISA Developer; AppID và mã kết nối trong AMIS CRM |
+| MISA ASP | `ASP_CLIENT_ID`, `ASP_ACCESS_CODE` | MISA Developer; mã kết nối trong ASP |
+
+Lệnh `thu-ket-noi` đăng nhập thật và gọi một API chỉ đọc của từng sản phẩm, in nguyên văn lỗi MISA trả về nếu có. Với AMIS Kế toán, lệnh in thêm tên công ty và `branch_id` của từng đơn vị. Tài khoản meInvoice bật xác thực hai lớp cần đặt thêm `MEINVOICE_DEVICE_ID=misa-mcp` để hệ thống nhớ thiết bị sau lần nhập OTP đầu tiên.
+
+Giữ `MISA_ALLOW_WRITE=0` trong giai đoạn vận hành thử để toàn hệ thống ở chế độ chỉ xem. Khi cần ghi dữ liệu, thực hiện theo mục 7.
 
 Kiểm tra toàn bộ cấu hình an toàn:
 
@@ -72,49 +85,121 @@ Chỉ đưa vào sử dụng khi không còn dòng `CHƯA ĐẠT`.
 
 | Việc cần làm | Lệnh |
 |---|---|
-| Thêm nhân viên | `sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien` |
-| Thêm với thời hạn riêng | `sudo misa-quan-ly them "Trần Thị B" --vai-tro thu-kho --ngay 90` |
+| Thêm một nhân viên | `sudo misa-quan-ly them "Nguyễn Văn A" --vai-tro ke-toan-vien` |
+| Thêm với thời hạn riêng (kiểm toán ngoài, thời vụ) | `sudo misa-quan-ly them "Trần Thị B" --vai-tro thu-kho --ngay 90` |
+| Thêm nhiều nhân viên từ tệp | `sudo misa-quan-ly them-tu-tep < nhan-vien.csv > ma-ca-nhan.csv` |
 | Xem danh sách | `sudo misa-quan-ly ds` |
-| Đổi vai trò | `sudo misa-quan-ly doi-vai-tro nv001 ke-toan-truong` |
+| Xem một người được làm gì | `sudo misa-quan-ly xem nv001` |
+| Chuyển bộ phận | `sudo misa-quan-ly doi-vai-tro nv001 kinh-doanh` |
+| Chuyển nhiều người cùng lúc | `sudo misa-quan-ly doi-vai-tro nv001,nv004,nv007 kinh-doanh` |
 | Nhân viên nghỉ việc | `sudo misa-quan-ly khoa nv001` |
-| Lộ mã hoặc hết hạn | `sudo misa-quan-ly cap-lai-ma nv001` |
-| Ngắt khẩn cấp toàn công ty | `sudo misa-quan-ly ngat-tat-ca` |
-| Mở lại | `sudo misa-quan-ly mo-tat-ca` |
+| Nhân viên quay lại làm việc | `sudo misa-quan-ly mo-khoa nv001 --ma-moi` |
+| Lộ mã | `sudo misa-quan-ly cap-lai-ma nv001` |
+| Gia hạn, giữ nguyên mã | `sudo misa-quan-ly gia-han nv001 --ngay 365` |
+| Đổi tên | `sudo misa-quan-ly doi-ten nv001 "Nguyễn Văn An"` |
+| Ngắt khẩn cấp, mở lại toàn công ty | `sudo misa-quan-ly ngat-tat-ca`, `sudo misa-quan-ly mo-tat-ca` |
 
-Mã cá nhân chỉ hiển thị một lần khi cấp. Gửi riêng cho đúng người, không gửi vào nhóm chat. Khóa, đổi vai trò và cấp lại mã có hiệu lực ngay ở lệnh kế tiếp, không cần khởi động lại dịch vụ.
+Tệp danh sách là CSV UTF-8, mỗi dòng gồm họ tên, mã vai trò và số ngày hiệu lực (có thể bỏ trống):
 
-Gửi kèm cho nhân viên [hướng dẫn kết nối](02_huong-dan-nhan-vien.md).
+```
+Họ tên,Vai trò,Số ngày
+Nguyễn Văn A,ke-toan-vien,
+Trần Thị B,thu-kho,90
+```
+
+Có một dòng sai thì hệ thống báo số dòng và không thêm ai. Chạy `umask 077` trước khi thêm từ tệp để chỉ người quản trị đọc được tệp kết quả; xóa tệp sau khi đã gửi mã.
+
+Mã cá nhân chỉ hiển thị một lần khi cấp. Gửi riêng cho đúng người, không gửi vào nhóm chat. Khóa, đổi vai trò, đổi quyền và cấp lại mã có hiệu lực ngay ở lệnh kế tiếp, không cần khởi động lại dịch vụ. Gửi kèm cho nhân viên [hướng dẫn kết nối](02_huong-dan-nhan-vien.md).
 
 ## 6. Vai trò và quyền
+
+Mỗi nhân viên có đúng một vai trò; vai trò đóng vai nhóm nhân sự. Mọi lệnh thay đổi vai trò đều hiển thị khác biệt và danh sách người bị ảnh hưởng trước, chỉ áp dụng khi thêm `--xac-nhan`.
+
+| Nhu cầu | Cách làm |
+|---|---|
+| Thêm chức năng cho cả nhóm | Sửa vai trò: `sua-vai-tro` |
+| Tách một nhóm có quyền khác, hoặc một người kiêm nhiệm lâu dài | Tạo vai trò mới từ vai trò gần nhất: `them-vai-tro`, rồi `doi-vai-tro` |
+| Thêm chức năng cho riêng một người trong thời gian nhất định | Cấp quyền thêm có hạn: `cap-quyen` |
+
+### Vai trò mẫu
 
 | Mã vai trò | Được xem | Được ghi | Được xóa |
 |---|---|---|---|
 | `giam-doc` | Tất cả | Không | Không |
 | `ke-toan-truong` | Tất cả | Danh mục, chứng từ, hóa đơn nháp, phát hành hóa đơn, hóa đơn đầu vào | Đề nghị sinh chứng từ, hóa đơn nháp |
-| `ke-toan-vien` | Danh mục kế toán, tồn kho, công nợ, hóa đơn | Chứng từ, hóa đơn nháp; không phát hành | Không |
+| `ke-toan-vien` | Danh mục kế toán, tồn kho, công nợ, hóa đơn | Chứng từ, hóa đơn nháp, hóa đơn đầu vào; không phát hành | Không |
 | `thu-kho` | Hàng hóa, kho, tồn kho; ẩn giá mua, giá vốn | Chứng từ nhập, xuất, chuyển, kiểm kê kho | Không |
 | `kinh-doanh` | Khách hàng, đơn hàng trên CRM, hàng hóa, tồn kho; ẩn giá mua, giá vốn | Khách hàng, đơn hàng trên CRM | Không |
 
-Nguyên tắc: API chưa được xếp vào nghiệp vụ nào thì bị chặn. Ký số eSign và gửi tài liệu WeSign không thuộc vai trò mẫu nào; doanh nghiệp tự cấp khi cần.
+Nguyên tắc: API chưa được xếp vào nghiệp vụ nào thì bị chặn. Thông tin lương trong danh mục nhân viên chỉ hiển thị cho vai trò được xem tất cả.
 
-Sửa vai trò hoặc thêm vai trò mới:
+### Thêm và sửa vai trò
 
 ```bash
-sudo misa-quan-ly xuat-vai-tro
-sudo nano /var/lib/misa-mcp/vai-tro.json
+sudo misa-quan-ly nghiep-vu
 sudo misa-quan-ly vai-tro
+sudo misa-quan-ly them-vai-tro thu-quy "Thủ quỹ" --giong ke-toan-vien --bot-ghi ct_kho,ct_mua_hang --xac-nhan
+sudo misa-quan-ly sua-vai-tro ke-toan-vien --them-ghi doi_tuong --xac-nhan
+sudo misa-quan-ly xoa-vai-tro thu-quy --xac-nhan
 ```
 
-Tệp vai trò sai cấu trúc hoặc bị mất thì hệ thống chặn tất cả người dùng cho tới khi khôi phục. Để quay về vai trò mẫu: chuyển tệp `vai-tro.json` đi nơi khác rồi chạy `sudo misa-quan-ly dung-vai-tro-mau`.
+`nghiep-vu` liệt kê mã nghiệp vụ dùng để phân quyền. Vai trò còn người giữ, kể cả người đã khóa, thì không xóa được. Khi cần sửa nhiều vai trò cùng lúc:
+
+```bash
+sudo misa-quan-ly xuat-vai-tro > vai-tro.json
+nano vai-tro.json
+sudo misa-quan-ly ap-dung-vai-tro < vai-tro.json
+sudo misa-quan-ly ap-dung-vai-tro --xac-nhan < vai-tro.json
+```
+
+Không sửa trực tiếp tệp `/var/lib/misa-mcp/vai-tro.json`: tệp sai cấu trúc thì hệ thống chặn tất cả người dùng. Hai lệnh trên kiểm tra trước khi áp dụng nên bản đang chạy không bị ảnh hưởng khi có lỗi; mỗi lần thay đổi, bản cũ được giữ trong `/var/lib/misa-mcp/vai-tro-cu`.
+
+### Cấp quyền thêm cho riêng một người
+
+```bash
+sudo misa-quan-ly cap-quyen nv003 ghi hoa_don_phat_hanh --ngay 7 --ly-do "Thay kế toán trưởng nghỉ phép" --xac-nhan
+sudo misa-quan-ly quyen-them
+sudo misa-quan-ly thu-quyen nv003 ghi hoa_don_phat_hanh
+```
+
+Quyền thêm luôn có hạn, tối đa 366 ngày, tự hết vào cuối ngày cuối cùng và mất ngay khi đổi vai trò. Quyền phát hành hóa đơn, ký số, gửi tài liệu ký và mọi quyền xóa cần thêm `--xac-nhan`. Hệ thống chỉ có quyền thêm, không có quyền bớt cho riêng một người: khi cần bớt, tạo vai trò mới bằng `them-vai-tro ... --bot-ghi` rồi chuyển người đó sang.
+
+### Tra cứu
+
+```bash
+sudo misa-quan-ly xem nv003
+sudo misa-quan-ly ai-duoc ghi hoa_don_phat_hanh
+sudo misa-quan-ly lich-su-quyen nv003
+```
+
+Khi cấp quyền và khi chạy `kiem-tra`, hệ thống cảnh báo trường hợp một người thực hiện trọn cả hai khâu, ví dụ vừa lập chứng từ mua hàng vừa lập phiếu chi. Cảnh báo không chặn thao tác; doanh nghiệp bố trí người đối chiếu.
 
 ### Giới hạn cần biết
 
-- Quyền chia theo loại nghiệp vụ, chưa chia theo từng kho hoặc từng chi nhánh: thủ kho của kho A vẫn xem được tồn kho của kho B.
-- Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 7.
-- Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh.
-- Nhân viên có quyền ghi chứng từ không xem được kết quả xử lý của toàn công ty nếu vai trò không có nghiệp vụ `ket_qua_ghi`.
+- Quyền chia theo loại nghiệp vụ, chưa chia theo từng kho, chi nhánh hoặc người phụ trách: thủ kho của kho A vẫn xem được tồn kho của kho B, nhân viên kinh doanh xem được toàn bộ khách hàng trên CRM.
+- MISA không có API đọc lại chứng từ đã ghi, nên không thể cấp quyền "xem chứng từ".
+- Trong phần mềm MISA, chứng từ do hệ thống đẩy lên đi chung một kết nối. Để biết nhân viên nào thực hiện, tra cứu nhật ký ở mục 8.
+- Việc ẩn giá dựa trên tên trường dữ liệu MISA trả về. Kiểm tra lại với dữ liệu thật của doanh nghiệp trước khi giao cho thủ kho và bộ phận kinh doanh. Hóa đơn điện tử meInvoice không thuộc phạm vi ẩn giá.
+- Mỗi máy chủ phục vụ một pháp nhân. Nhóm công ty có nhiều mã số thuế cần mỗi pháp nhân một máy chủ và một tên miền.
+- Ký số eSign và tài liệu WeSign chưa hỗ trợ ở chế độ nhiều người dùng: phiên đăng nhập dùng chung cho cả công ty nên không phân biệt được người ký.
 
-## 7. Nhật ký
+## 7. Bật quyền ghi dữ liệu
+
+Công tắc ghi áp dụng cho toàn công ty. Thực hiện lần lượt, ngoài giờ cao điểm:
+
+1. Chạy `sudo misa-quan-ly thu-ket-noi`, chép `branch_id` của đơn vị hạch toán vào `AMISKT_BRANCH_ID` trong `/etc/misa-mcp/misa.env`. Thiếu giá trị này, chứng từ không ghi chi nhánh sẽ bị từ chối.
+2. Chạy `sudo misa-quan-ly ds`. Người chưa được phép ghi thì chuyển sang một vai trò chỉ xem trước khi bật.
+3. Đặt `MISA_ALLOW_WRITE=1`, khởi động lại dịch vụ.
+4. Kế toán trưởng tạo thử một đơn vị tính, sau đó một chứng từ giá trị nhỏ, rồi đối chiếu trên AMIS Kế toán. MISA xử lý chứng từ theo hàng đợi: thông báo thành công chỉ có nghĩa là đã nhận.
+5. Mở dần cho từng bộ phận. Thủ kho lập phiếu cần mã đối tượng, tài khoản và kết quả xử lý:
+   `sudo misa-quan-ly sua-vai-tro thu-kho --them-xem doi_tuong,tai_khoan,ket_qua_ghi --xac-nhan`.
+   Phiếu kiểm kê yêu cầu giá trị sổ sách nên giao cho kế toán.
+
+Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
+
+Nhân viên không chọn "luôn cho phép" với hai công cụ `misa_call` và `misa_call_endpoint` trong Claude: đây là hai công cụ ghi dữ liệu. Có thể chọn "luôn cho phép" với các công cụ chỉ đọc.
+
+## 8. Nhật ký
 
 ```bash
 sudo misa-quan-ly nhat-ky
@@ -126,7 +211,7 @@ Nhật ký ghi người thực hiện, thời điểm, API, kết quả được
 
 Nhật ký nằm trong `/var/lib/misa-mcp/nhat-ky`, mỗi ngày một tệp. Hệ thống không tự xóa; doanh nghiệp quyết định thời gian lưu trữ.
 
-## 8. Các lớp bảo vệ
+## 9. Các lớp bảo vệ
 
 | Lớp | Biện pháp |
 |---|---|
@@ -141,7 +226,7 @@ Không có hệ thống nào an toàn tuyệt đối. Ba điểm doanh nghiệp 
 2. Nhân viên làm lộ mã cá nhân thì người khác có thể sử dụng quyền của nhân viên đó cho tới khi mã bị khóa.
 3. Dữ liệu trả về cho Claude được xử lý trên hạ tầng của Anthropic. Doanh nghiệp cần thống nhất chính sách dữ liệu trước khi đưa vào sử dụng.
 
-## 9. Xử lý sự cố
+## 10. Xử lý sự cố
 
 | Tình huống | Cách xử lý |
 |---|---|
@@ -150,7 +235,7 @@ Không có hệ thống nào an toàn tuyệt đối. Ba điểm doanh nghiệp 
 | Dịch vụ không chạy | `sudo journalctl -u misa-mcp -n 50` |
 | Không truy cập được địa chỉ | Kiểm tra bản ghi tên miền, cổng 80 và 443 tại nhà cung cấp VPS, `sudo journalctl -u caddy -n 50` |
 
-## 10. Cập nhật và sao lưu
+## 11. Cập nhật, sao lưu và giám sát
 
 Cập nhật phiên bản mới (giữ nguyên cấu hình, nhân viên và nhật ký):
 
@@ -160,4 +245,27 @@ git pull
 sudo bash trien-khai/cai-dat-vps.sh misa.congty.vn
 ```
 
-Sao lưu hai thư mục `/etc/misa-mcp` và `/var/lib/misa-mcp`. Bản sao lưu chứa mã kết nối MISA, cần được mã hóa và lưu ở nơi chỉ quản trị viên truy cập được.
+Script thử bản mới với danh sách nhân viên và vai trò đang dùng trước khi thay; không tương thích thì dừng lại và bản cũ tiếp tục chạy. Sau khi cập nhật, chạy `vai-tro` để xem vai trò nào được xem tất cả: vai trò đó tự động xem được nghiệp vụ mới.
+
+Đổi tên miền: trỏ bản ghi DNS của tên miền mới về máy chủ rồi chạy lại script với tên miền mới. Nhân viên gỡ connector cũ và thêm lại bằng địa chỉ mới.
+
+Sao lưu và khôi phục (dùng chung cho trường hợp chuyển sang VPS khác):
+
+```bash
+# Sao lưu
+sudo sh -c 'umask 077; tar -czf /root/misa-mcp-sao-luu.tgz -C / etc/misa-mcp var/lib/misa-mcp'
+
+# Khôi phục: cài đặt trên máy mới trước, sau đó
+sudo systemctl stop misa-mcp
+sudo tar -xzf /root/misa-mcp-sao-luu.tgz -C /
+sudo chown -R misa-mcp:misa-mcp /var/lib/misa-mcp
+sudo chown root:misa-mcp /etc/misa-mcp /etc/misa-mcp/misa.env
+sudo systemctl start misa-mcp
+sudo misa-kiem-tra-vps
+```
+
+Bản sao lưu chứa mã kết nối MISA, cần được mã hóa và lưu ở nơi chỉ quản trị viên truy cập được. Khôi phục thử ít nhất một lần trước khi vận hành chính thức. Khôi phục bản cũ đồng nghĩa người bị khóa sau thời điểm sao lưu có thể hoạt động trở lại: kiểm tra lại bằng `ds`.
+
+Giám sát: gắn địa chỉ `https://misa.congty.vn/healthz` vào dịch vụ giám sát. Địa chỉ này trả về mã 200 khi hoạt động bình thường, 503 khi tệp nhân viên hoặc vai trò bị hỏng. Kiểm tra dung lượng đĩa hằng tháng bằng `misa-kiem-tra-vps`: hết đĩa thì lệnh ghi dừng và nhân viên không gia hạn được phiên đăng nhập.
+
+Quản trị thứ hai: tạo tài khoản riêng trên VPS với khóa SSH riêng và quyền `sudo`, không dùng chung tài khoản. Lệnh quản lý ghi tên tài khoản thực hiện vào `lich-su-quyen`.

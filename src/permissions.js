@@ -62,7 +62,7 @@ export const DEFAULT_ROLES = {
   "ke-toan-vien": {
     ten: "Kế toán viên",
     xem: [...KE_TOAN, "hoa_don", "hoa_don_dau_vao"],
-    ghi: [...CHUNG_TU, "hoa_don"],
+    ghi: [...CHUNG_TU, "hoa_don", "hoa_don_dau_vao"],
     xoa: [],
   },
   "thu-kho": { ten: "Thủ kho", xem: ["hang_hoa", "kho", "ton_kho", "crm_hang_hoa", "crm_kho"], ghi: ["ct_kho"], xoa: [], an_gia: true },
@@ -113,7 +113,8 @@ const VOUCHER_RULE = new Map(Object.values(SCHEMA.vouchers).map((v) => [String(v
   sub: new Map([["detail", new Set(codesOf(v.detail))], ...Object.entries(v.sub || {}).map(([k, f]) => [k, new Set(codesOf(f))])]),
 }]));
 // Mot so khoi con chi co trong vi du chinh thuc cua MISA ma khong co trong bang mo ta truong: lay them tu danh muc API.
-for (const p of Object.values(JSON.parse(fs.readFileSync(new URL("./catalog.json", import.meta.url), "utf8")).products)) {
+const CATALOG = JSON.parse(fs.readFileSync(new URL("./catalog.json", import.meta.url), "utf8"));
+for (const p of Object.values(CATALOG.products)) {
   for (const e of p.endpoints) {
     if (!/\/(amiskt|asp)\/v1\/save$/.test(e.path)) continue;
     for (const v of JSON.parse(e.body_example).voucher) {
@@ -132,7 +133,11 @@ function checkReftype(k, v, allowed, label) {
   if (k !== "reftype") throw new PermissionError(`${label} có trường "${k.slice(0, 40)}" không hợp lệ (chỉ chấp nhận "reftype").`);
   if (v !== null && !(["string", "number"].includes(typeof v) && allowed.has(String(v)))) throw new PermissionError(`${label}.reftype=${String(v).slice(0, 20)} không thuộc loại chứng từ này.`);
 }
+// Trang thai phat hanh, huy, xoa hoa don gan trong chung tu ban hang: la viec cua nguoi duoc phat hanh hoa don, khong phai nguoi lap chung tu.
+const PUBLISH_KEY = /publish|^is_invoice_(cancel|deleted)$/;
+const setsPublish = (o) => Object.entries(o).some(([k, v]) => PUBLISH_KEY.test(fold(k)) && ![undefined, null, "", 0, "0", false, "false"].includes(v));
 function checkVoucher(it, label) {
+  let publish = setsPublish(it);
   const rule = VOUCHER_RULE.get(String(it.voucher_type));
   if (!rule) throw new PermissionError(`${label}: loại chứng từ chưa có quy tắc nên bị chặn theo mặc định.`);
   for (const [k, v] of Object.entries(it)) {
@@ -150,8 +155,10 @@ function checkVoucher(it, label) {
         checkReftype(k2, v2, codes, `${label}.${k}`);
         if (v2 !== null && (typeof v2 === "object" || BLOCKS.has(fold(k2)))) throw new PermissionError(`${label}.${k} có khối lồng "${k2.slice(0, 40)}" không được phép.`);
       }
+      publish ||= setsPublish(row);
     }
   }
+  return publish;
 }
 export const TYPE_TABLES = { DATA_TYPE, DICT_TYPE, VOUCHER_TYPE };
 
@@ -183,7 +190,7 @@ function itemScopes(list, key, table, label, out, action) {
     if (!isObj(it)) throw new PermissionError(`${label}[${i}] phải là đối tượng JSON.`);
     noShadowTypeKeys(it, key, `${label}[${i}]`);
     out.push([action, typeScope(table, it[key], `${label}[${i}].${key}`)]);
-    if (key === "voucher_type") checkVoucher(it, `${label}[${i}]`);
+    if (key === "voucher_type" && checkVoucher(it, `${label}[${i}]`)) out.push([action, "hoa_don_phat_hanh"]);
   });
 }
 
@@ -216,11 +223,36 @@ export function bodyRequirements(path, body) {
 
 // ---- Vai tro ----
 const LIST = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+export const ACTION_IDS = Object.keys(ACTIONS);
+export const ACTION_NAMES = ACTIONS;
+export const isScope = (s) => typeof s === "string" && own(SCOPES, s);
+// JSON.parse lang le giu khoa SAU CUNG khi trung ten: chep mot vai tro ma quen doi ma se de mat vai tro cu. Tra ve ten khoa trung dau tien.
+export function duplicateKey(text) {
+  const stack = [];
+  let last = null;
+  for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"|[{}\[\],:]/g)) {
+    const t = m[0];
+    if (t === "{") stack.push(new Set());
+    else if (t === "[") stack.push(null);
+    else if (t === "}" || t === "]") stack.pop();
+    else if (t === ":") { const s = stack.at(-1); if (s) { if (s.has(last)) return last; s.add(last); } }
+    else if (t[0] === '"') last = JSON.parse(t);
+  }
+  return null;
+}
+export function parseRoles(text) {
+  text = text.replace(/^\uFEFF/, "");
+  let v;
+  try { v = JSON.parse(text); } catch (e) { throw new Error(`Tệp vai trò hỏng, không đọc được: ${e.message}`); }
+  const dup = duplicateKey(text);
+  if (dup !== null) throw new Error(`Tệp vai trò có mục "${dup}" bị lặp lại.`);
+  return validateRoles(v);
+}
 export function validateRoles(roles) {
   if (!isObj(roles) || !Object.keys(roles).length) throw new Error("Tệp vai trò phải là đối tượng JSON có ít nhất một vai trò.");
   for (const [id, r] of Object.entries(roles)) {
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error(`Mã vai trò "${id}" không hợp lệ (chữ thường không dấu, số, dấu gạch nối).`);
-    if (!isObj(r) || typeof r.ten !== "string" || !r.ten.trim()) throw new Error(`Vai trò "${id}" thiếu "ten".`);
+    if (!isObj(r) || typeof r.ten !== "string" || !r.ten.trim() || r.ten.length > 80) throw new Error(`Vai trò "${id}" thiếu "ten" (1 đến 80 ký tự).`);
     for (const k of Object.keys(r)) if (!["ten", "xem", "ghi", "xoa", "an_gia"].includes(k)) throw new Error(`Vai trò "${id}" có trường lạ "${k}".`);
     if (r.an_gia !== undefined && typeof r.an_gia !== "boolean") throw new Error(`Vai trò "${id}": "an_gia" phải là true hoặc false.`);
     for (const a of Object.keys(ACTIONS)) {
@@ -237,17 +269,59 @@ export function validateRoles(roles) {
 }
 export function readRolesFile(file) {
   if (!file || !fs.existsSync(file)) return DEFAULT_ROLES;
-  let v;
-  try { v = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch (e) { throw new Error(`Tệp vai trò hỏng, không đọc được: ${e.message}`); }
-  return validateRoles(v);
+  return parseRoles(fs.readFileSync(file, "utf8"));
+}
+
+// ---- Quyen them rieng cho tung nguoi (luon co han) ----
+// { hanh_dong, nghiep_vu, cho_vai_tro, het_han, ly_do }. Chi CONG vao vai tro, khong bao gio bot, khong tat an_gia, khong nhan "*".
+// Ban ghi hong, het han, hoac cap cho vai tro cu => bo qua (quyen chi hep lai).
+export const grantActive = (g, u, now = Date.now()) => isObj(g) && g.cho_vai_tro === u.vai_tro && Date.parse(g.het_han) > now && own(ACTIONS, g.hanh_dong) && isScope(g.nghiep_vu);
+export const activeGrants = (u, now) => (Array.isArray(u.quyen_them) ? u.quyen_them : []).filter((g) => grantActive(g, u, now));
+export function effectiveRole(u, roles, now = Date.now()) {
+  if (!own(roles, u.vai_tro)) return null;
+  const r = roles[u.vai_tro];
+  const e = { ...r, xem: [...(r.xem || [])], ghi: [...(r.ghi || [])], xoa: [...(r.xoa || [])] };
+  for (const g of activeGrants(u, now)) if (!roleAllows(e, g.hanh_dong, g.nghiep_vu)) e[g.hanh_dong].push(g.nghiep_vu);
+  return e;
+}
+
+// Hanh dong cua mot API theo danh muc.
+export const actionOf = (ep) => (ep.read === true ? "xem" : String(ep.method).toUpperCase() === "DELETE" || ep.id === "WESIGN:10" ? "xoa" : "ghi");
+
+// ---- Canh bao cho quan tri (khong chan) ----
+// Quyen phai xac nhan rieng khi cap: phat hanh, ky so, gui tai lieu ky, moi quyen xoa.
+export const isSensitive = (action, scope) => action === "xoa" || (action === "ghi" && ["hoa_don_phat_hanh", "ky_so", "tai_lieu_ky"].includes(scope));
+// Quyen nay co API nao dung toi khong (vd khong co API doc lai chung tu nen "xem ct_*" la quyen rong).
+const USABLE = new Set([
+  ...Object.values(DATA_TYPE).map((s) => `xem ${s}`), ...Object.values(DICT_TYPE).map((s) => `ghi ${s}`),
+  ...Object.values(VOUCHER_TYPE).flatMap((s) => [`ghi ${s}`, `xoa ${s}`]),
+  "ghi ky_so", "ghi tai_lieu_ky", "ghi hoa_don_phat_hanh",
+  ...Object.values(CATALOG.products).flatMap((p) => p.endpoints).filter((e) => e.callable !== false && isScope(ENDPOINT_SCOPE.get(e.id))).map((e) => `${actionOf(e)} ${ENDPOINT_SCOPE.get(e.id)}`),
+]);
+export const hasApi = (action, scope) => USABLE.has(`${action} ${scope}`);
+const CONFLICTS = [
+  ["ghi doi_tuong", "ghi ct_thu_chi", "tạo nhà cung cấp và lập phiếu chi"],
+  ["ghi ngan_hang", "ghi ct_thu_chi", "khai báo tài khoản ngân hàng và lập phiếu chi"],
+  ["ghi ct_mua_hang", "ghi ct_thu_chi", "lập chứng từ mua hàng và lập phiếu chi"],
+  ["ghi ct_mua_hang", "ghi ct_kho", "lập chứng từ mua hàng và lập phiếu kho"],
+  ["ghi ct_ban_hang", "ghi ct_thu_chi", "lập chứng từ bán hàng và lập phiếu thu"],
+  ["ghi hoa_don", "ghi hoa_don_phat_hanh", "lập và phát hành hóa đơn"],
+];
+export function roleWarnings(role) {
+  const can = (k) => roleAllows(role, ...k.split(" "));
+  const out = [];
+  const both = CONFLICTS.filter(([a, b]) => can(a) && can(b)).map(([, , t]) => t);
+  if (both.length) out.push(`Một người làm trọn cả hai khâu, nên có người khác đối chiếu: ${both.join("; ")}.`);
+  if (role.an_gia && can("xem hoa_don")) out.push("Vai trò ẩn giá nhưng xem được hóa đơn điện tử: tiền trên hóa đơn vẫn hiện.");
+  if (role.an_gia && !role.xem?.includes("*") && can("xem cong_no")) out.push("Vai trò ẩn giá nên các trường số tiền trong công nợ cũng bị ẩn.");
+  const empty = ACTION_IDS.flatMap((a) => (role[a] || []).filter((s) => s !== "*" && !hasApi(a, s)).map((s) => `${ACTIONS[a]} ${s}`));
+  if (empty.length) out.push(`Quyền không có tác dụng vì MISA không có API tương ứng: ${empty.join(", ")}.`);
+  return out;
 }
 export const roleAllows = (role, action, scope) => {
   const l = role?.[action];
   return Array.isArray(l) && (l.includes(scope) || (action === "xem" && l.includes("*")));
 };
-
-// Hanh dong cua mot API theo danh muc.
-export const actionOf = (ep) => (ep.read === true ? "xem" : String(ep.method).toUpperCase() === "DELETE" || ep.id === "WESIGN:10" ? "xoa" : "ghi");
 
 // API trong danh muc co thuoc quyen cua vai tro khong (dung de loc danh sach hien thi).
 export function endpointAllowed(role, ep) {
@@ -290,6 +364,9 @@ function checkLoggable({ body, query, path }) {
 }
 export function authorizeCall(role, { code, method, path, matches, body, read, query, headers }) {
   for (const h of Object.keys(headers || {})) if (!HEADERS_OK.has(h.toLowerCase())) throw new PermissionError(`Không được đặt header "${h.slice(0, 40)}" ở chế độ máy chủ.`);
+  // Ma so thue phai la ma da cau hinh: nhan vien khong tu doi sang phap nhan khac.
+  const tax = { MEINVOICE: env("MEINVOICE_TAXCODE"), MEINVOICEBOT: env("XLHD_TAXCODE") }[code];
+  for (const [h, v] of Object.entries(headers || {})) if (String(v) !== String(tax ?? "")) throw new PermissionError(`Mã số thuế ở header "${h}" khác với công ty đã cấu hình trên máy chủ. Bỏ trống để hệ thống tự điền.`);
   if ((code === "AMISKT" || code === "ASP") && query && Object.keys(query).length) throw new PermissionError("API này chỉ nhận tham số trong body, không nhận tham số trên đường dẫn.");
   if (!matches?.length) throw new PermissionError(`${method} ${path} không có trong danh mục API đã xếp quyền nên bị chặn theo mặc định.`);
   if (!read) checkLoggable({ body, query, path });
@@ -332,4 +409,13 @@ export function hidePrices(v, crm = false, depth = 0) {
   if (!isObj(v)) return v;
   return Object.fromEntries(Object.entries(v).filter(([k]) => !hiddenKey(k, crm)).map(([k, x]) => [k, hidePrices(x, crm, depth + 1)]));
 }
-export const roleHidesPrices = (role, code) => role?.an_gia === true && ["AMISKT", "ASP", "AMISCRM"].includes(code);
+export const roleHidesPrices = (role, code) => role?.an_gia === true && ["AMISKT", "ASP", "AMISCRM", "MEINVOICEBOT"].includes(code);
+// Danh muc doi tuong gom ca nhan vien: truong luong chi danh cho vai tro duoc xem tat ca.
+export const roleHidesSalary = (role) => !role?.xem?.includes("*");
+export function hideSalary(v, depth = 0) {
+  if (depth > 60) return "[đã ẩn]";
+  if (Array.isArray(v)) return v.map((x) => hideSalary(x, depth + 1));
+  if (typeof v === "string" && /salary/i.test(v) && /^\s*["[{]/.test(v)) { try { return hideSalary(JSON.parse(v), depth + 1); } catch { return "[đã ẩn]"; } }
+  if (!isObj(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !/salary/i.test(k)).map(([k, x]) => [k, hideSalary(x, depth + 1)]));
+}

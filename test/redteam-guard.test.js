@@ -207,7 +207,7 @@ test("RT-10 moi thay doi nho giua xem truoc va xac nhan deu bi tu choi; token go
   const ok = await w.call("misa_call", { ...BASE, confirm_token: p.confirm_code });
   assert.equal(ok.http_status, 200, "token goc van dung duoc (thay doi sai khong lam chay token)");
   assert.equal(since(n).length, 1);
-  assert.deepEqual(JSON.parse(since(n)[0].body), BASE.body);
+  assert.deepEqual(JSON.parse(since(n)[0].body), { ...BASE.body, org_company_code: "misa-mcp" }); // ma cong ty tu dien theo tai lieu MISA
   const again = await w.call("misa_call", { ...BASE, confirm_token: p.confirm_code });
   assert.match(again.error, /đã được dùng/);
   assert.equal(again.confirm_code, undefined, "khong cap lai ma moi");
@@ -223,7 +223,7 @@ test("RT-11 bien the TUONG DUONG (thu tu khoa, chuoi JSON co khoang trang, so 1 
   const h = since(n);
   assert.equal(h.length, 1);
   assert.equal(h[0].url, "/amiskt/v1/delete");
-  assert.deepEqual(JSON.parse(h[0].body), { a: 1, b: [1, { x: 1, y: 2 }] });
+  assert.deepEqual(JSON.parse(h[0].body), { a: 1, b: [1, { x: 1, y: 2 }], org_company_code: "misa-mcp" });
 });
 
 test("RT-12 token cua san pham nay khong dung cho san pham khac; token khac kenh (misa_call vs misa_call_endpoint) chi dung cho dung lenh", async () => {
@@ -240,7 +240,7 @@ test("RT-12 token cua san pham nay khong dung cho san pham khac; token khac kenh
   const ok = await w.call("misa_call", { product: "AMISKT", method: "DELETE", path: "/amiskt/v1/delete", body: { q: 2 }, confirm_token: e.confirm_code });
   assert.equal(ok.http_status, 200, "cung lenh => cung token hop le (thiet ke)");
   assert.equal(since(n).length, 1);
-  assert.deepEqual(JSON.parse(since(n)[0].body), { q: 2 });
+  assert.deepEqual(JSON.parse(since(n)[0].body), { q: 2, org_company_code: "misa-mcp" });
 });
 
 test("RT-13 token tu tien trinh MCP khac (khoa HMAC khac) bi tu choi", async () => {
