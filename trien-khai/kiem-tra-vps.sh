@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tự kiểm tra an toàn cho VPS chạy MISA MCP. Chỉ đọc, không sửa gì.  Chạy: sudo misa-kiem-tra-vps
-set -uo pipefail
+# Không dùng pipefail: "lệnh | grep -q" dừng sớm khi tìm thấy, pipefail sẽ báo nhầm là không tìm thấy.
+set -u
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo."; exit 1; }
 BAD=0
 ok()   { printf 'ĐẠT       %s\n' "$*"; }
@@ -9,7 +10,7 @@ note() { printf 'LƯU Ý     %s\n' "$*"; }
 
 echo "-- Máy chủ"
 if ufw status | grep -q '^Status: active'; then ok "Tường lửa đang bật"; else bad "Tường lửa đang tắt. Chạy: sudo ufw enable"; fi
-OPEN="$(ss -ltnH | awk '{print $4}' | grep -Ev '^(127\.|\[::1\]|\[::ffff:127\.)' | grep -v '%lo:' | sed 's/.*://' | sort -un | tr '\n' ' ')"
+OPEN="$(ss -ltnH | awk '{print $4}' | grep -Ev '^(127\.|\[::1\]|\[::ffff:127\.)' | grep -Ev '%(lo|tailscale0):' | sed 's/.*://' | sort -un | tr '\n' ' ')"
 SSHP="$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | tr '\n' ' ')"
 for p in $OPEN; do case " 80 443 $SSHP" in *" $p "*) ;; *) note "Cổng $p đang nghe ra ngoài (tường lửa đang chặn nếu bật). Kiểm lại có cần không." ;; esac; done
 if ss -ltnH 'sport = :8790' | awk '{print $4}' | grep -qv '^127\.0\.0\.1:'; then bad "Cổng nội bộ 8790 đang mở ra ngoài"; else ok "Cổng nội bộ chỉ nghe trong máy"; fi

@@ -35,7 +35,7 @@ if [ -s /etc/caddy/Caddyfile ] && [ "$(head -1 /etc/caddy/Caddyfile)" != "$MARK"
   die "Máy này đã có trang web khác chạy bằng Caddy. Hãy dùng VPS riêng, hoặc tự thêm phần cấu hình trong trien-khai/Caddyfile.mau."
 fi
 for p in 80 443; do
-  if ss -ltnHp "sport = :$p" | grep -qv caddy; then die "Cổng $p đang được chương trình khác dùng. Hãy dùng VPS riêng cho MISA MCP."; fi
+  if [ -n "$(ss -ltnHp "sport = :$p" | grep -v caddy || true)" ]; then die "Cổng $p đang được chương trình khác dùng. Hãy dùng VPS riêng cho MISA MCP."; fi
 done
 
 say "1/7 Cập nhật hệ thống và cài gói nền"
