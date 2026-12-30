@@ -270,9 +270,15 @@ Khi AMIS báo "Không thành công", bấm **Xem danh sách lỗi** để đọc
 
 Không gửi lại chứng từ khi chưa thấy trong danh sách chứng từ: gửi lại tạo ra hai đề nghị trùng nhau. Danh mục (kho, hàng hóa, khách hàng) vào phần mềm sau khoảng một phút, không cần thao tác này.
 
-Đề nghị gửi nhầm và chưa lập thành chứng từ có thể xóa qua Claude nếu vai trò có quyền xóa loại chứng từ đó. Tài khoản bị giới hạn theo kho chỉ xóa được đề nghị do chính mình gửi. MISA không có API đọc lại đề nghị, vì vậy cần mở màn hình đề nghị để xác nhận. Đề nghị đã lập thành chứng từ phải xử lý trực tiếp trên AMIS Kế toán.
+Đề nghị gửi nhầm và chưa lập thành chứng từ có thể xóa qua Claude nếu vai trò có quyền xóa loại chứng từ đó. Tài khoản bị giới hạn theo kho chỉ xóa được đề nghị do chính mình gửi. MISA không có API đọc lại đề nghị, vì vậy cần mở màn hình đề nghị để xác nhận. Đề nghị đã lập thành chứng từ phải xử lý trực tiếp trên AMIS Kế toán. MISA vẫn báo thành công khi đề nghị đã lập hoặc mã không tồn tại, dù không xóa gì.
 
-Quy trình đã được kiểm chứng ngày 30 và 31/12/2026 trên AMIS Kế toán dùng thử với đủ 19 loại chứng từ, mỗi loại một chứng từ mẫu bằng đồng Việt Nam; tồn kho và công nợ sau khi ghi sổ khớp số tính trước. Trường hợp ngoại tệ, nhập khẩu, chiết khấu và lệnh xóa đề nghị chưa chạy thử trên dữ liệu thật.
+Lưu ý theo loại nghiệp vụ:
+
+- **Ngoại tệ:** bật "Có phát sinh nghiệp vụ liên quan đến ngoại tệ" tại Tùy chọn chung > Tiền tệ trước khi lập chứng từ. Nếu chưa bật, AMIS báo "Loại tiền ... không có trong danh mục Loại tiền"; sau khi bật, lập lại đúng đề nghị đó, không cần gửi lại.
+- **Chiết khấu:** ghi tỷ lệ hoặc số tiền ở đầu phiếu, hệ thống tự chia xuống từng dòng.
+- **Hàng nhập khẩu:** dùng mã nghiệp vụ 318 tới 322 (qua kho) hoặc 324 tới 328 (không qua kho), ghi thuế suất nhập khẩu và thuế suất GTGT; hệ thống tự tính tiền thuế và giá trị nhập kho.
+
+Quy trình đã được kiểm chứng ngày 30 và 31/12/2026 trên AMIS Kế toán dùng thử với đủ 19 loại chứng từ, gồm cả mua, bán, thu, chi bằng USD, mua hàng nhập khẩu qua kho, ba kiểu chiết khấu khi mua và bán, xóa đề nghị; tồn kho và công nợ sau khi ghi sổ khớp số tính trước. Chưa chạy thử: thuế tiêu thụ đặc biệt, hàng nhập khẩu không qua kho, chi phí mua hàng trong nước, chiết khấu trên các loại chứng từ ngoài mua hàng và bán hàng.
 
 Kết quả xử lý (`ket_qua_ghi`) thường chỉ có khi ứng dụng đã đăng ký webhook và được MISA duyệt. Bộ cài này không kèm máy chủ nhận webhook; khi chưa có, đối chiếu trực tiếp trên AMIS Kế toán.
 
