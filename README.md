@@ -52,7 +52,7 @@ Với Xử lý hóa đơn, `XLHD_ORGANIZATION_ID` chỉ bắt buộc khi tài kh
 - **Không tự gửi lại lệnh ghi.** Chỉ lệnh đọc được tự thử lại khi lỗi mạng hoặc máy chủ bận. Lệnh ghi gặp lỗi mạng trả `outcome: "UNKNOWN"`: cần kiểm tra trên MISA trước, không gọi lại để tránh tạo trùng chứng từ.
 - **Che thông tin nhạy cảm.** Client Secret, mật khẩu, mã kết nối, API key và token không xuất hiện trong kết quả trả về, kể cả ở dạng mã hóa URL, JSON escape, base64. Mã số thuế, tên đăng nhập, ClientID, số tiền không bị che để không làm sai dữ liệu kế toán; giá trị bí mật chỉ gồm chữ số được che theo tên trường thay vì theo giá trị.
 - **Không lưu token xuống đĩa.** Token chỉ nằm trong bộ nhớ, được lấy lại khi hết hạn hoặc bị từ chối; nhiều lệnh đồng thời chỉ đăng nhập một lần. Có giới hạn tốc độ phía máy khách cho các API MISA giới hạn 10 lần/phút; khi phải chờ quá 5 giây, MCP trả thông báo "thử lại sau N giây" thay vì treo.
-- **Kiểm thử tự động.** `npm test` chạy 754 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
+- **Kiểm thử tự động.** `npm test` chạy 760 kiểm thử ngoại tuyến (không gọi MISA): phân loại đọc/ghi của toàn bộ 180 API, các kiểu tấn công vòng qua lớp chặn ghi, rò rỉ thông tin bí mật, và kiểm thử đột biến cho các điều kiện an toàn trọng yếu.
 - **Khuyến nghị:** vận hành thử trên dữ liệu kiểm thử hoặc tài khoản dùng thử trước khi kết nối dữ liệu chính thức.
 
 ## 4. Yêu cầu
@@ -178,9 +178,11 @@ Trên máy cá nhân, mỗi doanh nghiệp dùng một tệp `.env` riêng và m
 - Trình tự phát hành: lấy ký hiệu mẫu, xem trước, phát hành. MCP kiểm trường bắt buộc, tiền từng dòng, thuế, tổng tiền, ký hiệu, RefID trùng, tối đa 30 hóa đơn mỗi lô; có lỗi thì không gửi. Phát hành xong, MCP tự tra số hóa đơn, mã tra cứu và mã cơ quan thuế.
 - Phát hành không hoàn lại. RefID nên là mã cố định của đơn hàng. Kết quả `UNKNOWN`: tra bằng RefID theo lệnh kèm sẵn, không gửi lại, không đổi RefID.
 - Phát hành qua API cần chữ ký số từ xa. Doanh nghiệp chỉ có USB token: tạo hóa đơn nháp qua MCP, kế toán ký và phát hành trên trang meInvoice, sau đó tra số bằng RefID (cách này suy ra từ tài liệu MISA, chưa chạy thử với USB token thật).
+- Luồng XML cho USB token: số hóa đơn trong XML chỉ là dự kiến, MISA không giữ chỗ. Ký và phát hành ngay, lần lượt; sửa nội dung thì tạo lại XML. Chứng thư số phải nằm trong tờ khai đăng ký đã được cơ quan thuế chấp nhận.
+- Ghi thanh toán hóa đơn đầu vào không xóa lại được qua API: mỗi lần ghi thêm một dòng lịch sử. Trạng thái "đến hạn" đổi luôn hạn thanh toán.
 - Tệp PDF, XML, ZIP: máy cá nhân lưu vào `Downloads/misa-mcp` (đổi bằng `MISA_DOWNLOAD_DIR`). Máy chủ trả liên kết hiệu lực 15 phút, không ghi ra đĩa; ai có liên kết đều tải được.
 - Hóa đơn đầu vào dạng zip: tạo khóa, đợi khoảng 10 giây mỗi hóa đơn rồi tải; khóa chỉ tải được một lần. Công ty có nhiều đơn vị phải đặt `XLHD_ORGANIZATION_ID`.
-- Đã chạy thật trên môi trường thử của MISA ngày 30/12/2026: tạo, xem, xóa hóa đơn nháp; phát hành một hóa đơn; tra cứu; tải PDF, XML, ZIP; đọc hóa đơn đầu vào. Chưa chạy thật: gửi email cho khách, phát hành biên lai, ký bằng USB token, ghi hạch toán và thanh toán cho hóa đơn đầu vào.
+- Đã chạy thật trên môi trường thử của MISA đến ngày 31/12/2026: tạo, xem, xóa hóa đơn nháp; phát hành một hóa đơn; tra cứu; tải PDF, XML, ZIP; gửi email; chuyển đổi sang bản giấy; tạo XML cho USB token; đọc hóa đơn đầu vào, ghi hạch toán và thanh toán. Chưa chạy thật: phát hành biên lai (môi trường thử không có mẫu biên lai), phát hành bằng USB token đã đăng ký với cơ quan thuế.
 
 ## 9. Đào tạo và triển khai cho doanh nghiệp
 
