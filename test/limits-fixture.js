@@ -3,7 +3,8 @@ export const g = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 export const CN1 = { id: g(1), ma: "CN1", ten: "Chi nhánh Một" }, CN2 = { id: g(2), ma: "CN2", ten: "Chi nhánh Hai" };
 export const A = { id: "00000000-0000-4000-8000-0000000000aa", ma: "KHO_A", ten: "Kho A" }, B = { id: g(12), ma: "KHO_B", ten: "Kho B" }, C = { id: g(13), ma: "KHO_C", ten: "Kho C" };
 export const SECRET = "BIMAT"; // moi du lieu cua kho C va chi nhanh 2 mang dau nay; khong duoc xuat hien trong tra loi cho nguoi bi gioi han
-const row = (k, cn) => ({ stock_id: k.id, stock_code: k.ma, stock_name: k.ten, branch_id: cn.id });
+const KHONG = "00000000-0000-0000-0000-000000000000"; // MISA that ghi id toan so 0 o truong khong dung
+const row = (k, cn) => ({ from_stock_id: KHONG, to_stock_id: KHONG, stock_id: k.id, stock_code: k.ma, stock_name: k.ten, branch_id: cn.id });
 const STOCKS = [{ ...row(A, CN1) }, { ...row(B, CN1) }, { ...row(C, CN2), description: `${SECRET}-kho` }];
 // Dong ton kho dung dang MISA that (do 30/12/2026): khong co branch_id, chi nhanh nam o organization_unit_*.
 export const ton = (k, cn, ma, sl) => ({ inventory_item_id: g(70), inventory_item_code: ma, inventory_item_name: "Vật tư", stock_id: k.id, stock_code: k.ma, stock_name: k.ten, organization_unit_id: cn.id, organization_unit_code: cn.ma, organization_unit_name: cn.ten, quantity_balance: sl, amount_balance: sl * 1000, unit_price: 1000 });

@@ -171,6 +171,7 @@ test("tren dia chi co ban bam: khong tep nao chua ma ca nhan hay token", async (
 test("dang ky rac khong lam phinh kho va khong day nguoi dang dung ra", async () => {
   const u = S.add("thu-kho"), L = await login(u.code), t = await (await L.exchange()).json();
   for (let i = 0; i < 600; i++) S.provider.register({ client_id: `rac-${i}`, client_id_issued_at: 9e9, redirect_uris: [CB] });
+  await new Promise((ok) => setTimeout(ok, 50)); // may ban: vong tren chan tien trinh qua 5 giay, cho ket noi cu dong han roi moi goi tiep
   assert.ok(Object.values(S.provider.db.clients).filter((c) => !c.da_dung).length <= 500);
   assert.equal((await mcp(t.access_token)).status, 200);
   assert.equal((await refresh(L.client, t.refresh_token)).status, 200);

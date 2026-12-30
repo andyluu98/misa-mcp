@@ -135,7 +135,7 @@ sudo misa-quan-ly --cong-ty congtyb thu-ket-noi
 
 Tài liệu: [cài đặt và quản trị](trien-khai/01_huong-dan-quan-tri.md), [hướng dẫn nhân viên](trien-khai/02_huong-dan-nhan-vien.md).
 
-Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; hai công ty trên một máy chủ; bộ lọc tồn kho theo kho và chi nhánh của MISA. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phục vụ nhiều công ty trên một máy chủ mới kiểm thử trong môi trường mô phỏng, chưa vận hành trên VPS thật.
+Phạm vi đã kiểm chứng đến ngày 30/12/2026: cài đặt trên Ubuntu 24.04; kết nối từ claude.ai bằng mã cá nhân ở ô Bearer; đọc dữ liệu AMIS Kế toán theo từng vai trò; giới hạn nhân viên theo kho với số liệu tồn kho thật; hai công ty trên một máy chủ. Đăng nhập qua trang nhập mã đã thử bằng trình duyệt, chưa thử từ claude.ai. Lệnh ghi ở chế độ nhiều người dùng mới kiểm thử với MISA giả lập. Phiếu nhập kho gửi qua API được MISA xác nhận đã nhận nhưng chưa thấy trong AMIS Kế toán dùng thử.
 
 Chế độ chạy trên máy cá nhân ở trên giữ nguyên, không áp dụng phân quyền.
 

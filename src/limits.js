@@ -59,11 +59,13 @@ const KHO = /^(.*?)_?(stock)_?(id|code|name)$/;
 // organization_unit_*: MISA ghi chi nhanh o day trong dong ton kho (do tren MISA that 30/12/2026: organization_unit_id = branch_id), nen cung la chi nhanh.
 const CHI_NHANH = /^(.*?)_?(branch|organization(?:_?unit)?)_?(id|code|name)$/;
 const PART = { id: "id", code: "ma", name: "ten" };
+// MISA that ghi id toan so 0 o truong kho khong dung (vd from_stock_id trong danh muc kho): coi nhu bo trong.
+const noPlace = (v) => empty(v) || /^[0-]{36}$/.test(v);
 // Tra ve Map(ten nhom -> [[phan, gia tri], ...]), chi gom gia tri khac rong. Nhom chinh ten la "stock" hoac "branch".
 function groups(o, re) {
   const out = new Map();
   for (const [k, v] of Object.entries(o)) {
-    const f = fold(k), m = empty(v) || /bank/.test(f) ? null : re.exec(f);
+    const f = fold(k), m = noPlace(v) || /bank/.test(f) ? null : re.exec(f);
     if (!m) continue;
     const name = `${m[1] ? m[1] + "_" : ""}${m[2]}`;
     out.set(name, [...(out.get(name) || []), [PART[m[3]], v]]);
