@@ -1,5 +1,6 @@
 // Xac thuc tu dong cho tung san pham MISA. Token giu trong bo nho, tu lay lai khi het han.
 import { env, PRODUCTS, configured, amisktOrgCode, DEFAULT_ORG_CODE } from "./config.js";
+import { owner, saveSession, getSession, dropSession } from "./sessions.js";
 import { request, unwrap, setReauthHandler, mask, registerSecret, normHeaders } from "./http.js";
 
 // Dang ky moi gia tri token trong header vua cache vao kho "che theo gia tri" cua http.js (mask()).
@@ -54,10 +55,10 @@ function expiryFromSeconds(sec, fallbackMs) {
 }
 
 // Trich thong bao loi tu MISA (da che bi mat) de nguoi dung biet vi sao.
-function misaMsg(res) {
+export function misaMsg(res) {
   const d = res?.data;
   const dataStr = d && d.Success === false && typeof d.Data === "string" ? d.Data : null; // vd "Tài khoản bị khóa"
-  const m = d?.ErrorMessage || d?.errorMessage || d?.Message || d?.message || d?.error_description || d?.error || d?.Error || d?._error || dataStr || d?._raw;
+  const m = d?.status?.userMsg || d?.status?.message || d?.UserMsg || d?.DescriptionErrorCode || d?.ErrorMessage || d?.errorMessage || d?.Message || d?.message || d?.error_description || d?.error || d?.Error || d?._error || dataStr || d?._raw;
   const code = res?.status ? `HTTP ${res.status}` : "không kết nối được";
   return ` [${code}${m ? ": " + mask(typeof m === "string" ? m : JSON.stringify(m)).slice(0, 300) : ""}]`;
 }
@@ -283,54 +284,83 @@ async function crmLogin() {
   return cache.AMISCRM.headers;
 }
 
-// eSign: dang nhap -> OTP (neu co) -> token. Goi esign_login / esign_verify_otp truoc.
-export async function esignLogin() {
-  const res = await request("POST", `${PRODUCTS.ESIGN.base}/esign/v1/auth/login-api`, {
-    headers: { ClientID: env("ESIGN_CLIENT_ID"), ClientSecret: env("ESIGN_CLIENT_SECRET") },
-    body: { userName: env("ESIGN_USERNAME"), password: env("ESIGN_PASSWORD") },
-  });
-  saveEsign(res);
+// ---- eSign, WeSign: phien RIENG cua tung nguoi (sessions.js), khong nam trong `cache` dung chung ----
+const esignKeys = () => ({ ClientID: env("ESIGN_CLIENT_ID"), ClientSecret: env("ESIGN_CLIENT_SECRET") });
+const esignPost = (path, body) => request("POST", `${PRODUCTS.ESIGN.base}/esign/v1/auth/${path}`, { headers: esignKeys(), body });
+// eSign: dang nhap -> OTP (neu MISA bao ma 122) -> token. May ca nhan lay tai khoan tu cau hinh; may chu nhan tu trang nhap cua tung nguoi.
+export async function esignLogin({ userName = env("ESIGN_USERNAME"), password = env("ESIGN_PASSWORD") } = {}) {
+  const res = await esignPost("login-api", { userName, password });
+  saveEsign(res, userName);
   return res;
 }
-
-export async function esignVerifyOtp({ code, otp_type = 0, remember = true }) {
-  const res = await request("POST", `${PRODUCTS.ESIGN.base}/esign/v1/auth/two-factor-auth`, {
-    headers: { ClientID: env("ESIGN_CLIENT_ID"), ClientSecret: env("ESIGN_CLIENT_SECRET") },
-    body: { userName: env("ESIGN_USERNAME"), code, otpType: otp_type, remember },
-  });
-  saveEsign(res);
+export async function esignVerifyOtp({ code, otp_type = 0, remember = true, userName = env("ESIGN_USERNAME") }) {
+  const res = await esignPost("two-factor-auth", { userName, code, otpType: otp_type, remember });
+  saveEsign(res, userName);
   return res;
 }
+export const esignResendOtp = ({ userName = env("ESIGN_USERNAME") } = {}) => esignPost("resend-otp-auth", { userName });
 
-function saveEsign(res) {
-  const ok = res?.status === 200 && ![false, "false"].includes(res.data?.Success) && ![false, "false"].includes(res.data?.success);
-  const d = unwrap(res.data?.data ?? res.data?.Data);
+const esignCode = (res) => Number(res?.data?.status?.errorCode ?? res?.data?.errorCode ?? res?.data?.ErrorCode ?? 0) || 0;
+// Ma 122 = can xac thuc 2 lop (muc Authentication cua tai lieu eSign).
+export const esignNeedsOtp = (res) => esignCode(res) === 122;
+export const esignOk = (res) => {
+  const d = res?.data;
+  return res?.status === 200 && !isFailFlag(d?.Success) && !isFailFlag(d?.success) && d?.status?.error !== true && String(d?.status?.type || "").toLowerCase() !== "fail" && !esignCode(res);
+};
+function saveEsign(res, userName, renew) {
+  const d = unwrap(res?.data?.data ?? res?.data?.Data ?? res?.data);
   const good = (t) => typeof t === "string" && TOKEN_RE.test(t);
-  if (ok && d && (good(d.remoteSigningAccessToken) || good(d.accessToken))) {
-    const h = { ClientID: env("ESIGN_CLIENT_ID"), ClientSecret: env("ESIGN_CLIENT_SECRET") };
-    if (good(d.accessToken)) h.Authorization = `Bearer ${d.accessToken}`;
-    if (good(d.remoteSigningAccessToken)) h.AuthorizationRM = `Bearer ${d.remoteSigningAccessToken}`;
-    cache.ESIGN = { headers: h, exp: expiryFromSeconds(d.expiresIn, 24 * 60 * MIN) };
-  }
+  // Moi API ky deu can remoteSigningAccessToken; chi co accessToken cua MISA ID thi chua dung duoc.
+  if (!esignOk(res) || !good(d?.remoteSigningAccessToken)) return false;
+  const h = { ...esignKeys(), AuthorizationRM: `Bearer ${d.remoteSigningAccessToken}` };
+  if (good(d.accessToken)) h.Authorization = `Bearer ${d.accessToken}`;
+  registerHeaderSecrets(h);
+  registerSecret(d.refreshToken);
+  const u = d.user;
+  saveSession("ESIGN", {
+    headers: h, exp: expiryFromSeconds(d.expiresIn, 24 * 60 * MIN), refresh: good(d.refreshToken) ? d.refreshToken : renew?.refresh,
+    user: renew ? undefined : { id: u?.id, tai_khoan: u?.username || u?.email || userName, ten: [u?.firstName, u?.lastName].filter(Boolean).join(" ") || undefined },
+  }, { renew });
+  return true;
 }
 
 // WeSign: nguoi dung dang nhap tren trinh duyet de lay SID (song 1 phut), roi doi SID lay token.
 export function wesignLoginUrl(redirectUri) {
   return `https://amisapp.misa.vn/login?clientID=${encodeURIComponent(env("WESIGN_CLIENT_ID"))}&redirectUri=${encodeURIComponent(redirectUri)}`;
 }
-
 export async function wesignExchangeSid(sid) {
   const res = await request("POST", `${PRODUCTS.WESIGN.base}/wesign/v1/auth/credentials`, {
     headers: { ClientID: env("WESIGN_CLIENT_ID"), ClientSecret: env("WESIGN_CLIENT_SECRET"), "x-amis-sid": sid },
   });
-  const { token, d } = pickToken(res, "accessToken");
-  if (token) {
-    cache.WESIGN = {
-      headers: { ClientID: env("WESIGN_CLIENT_ID"), Authorization: `Bearer ${token}` },
-      exp: expiry(d?.acccessExpAt ?? d?.accessExpAt, 60 * MIN),
-    };
-  }
+  saveWesign(res);
   return res;
+}
+function saveWesign(res, renew) {
+  const { token, d } = pickToken(res, "accessToken");
+  if (!token) return false;
+  const headers = { ClientID: env("WESIGN_CLIENT_ID"), Authorization: `Bearer ${token}` };
+  registerHeaderSecrets(headers);
+  const refresh = typeof d?.refreshToken === "string" && d.refreshToken.length >= 8 ? d.refreshToken : renew?.refresh;
+  registerSecret(refresh);
+  saveSession("WESIGN", { headers, refresh, exp: expiry(d?.acccessExpAt ?? d?.accessExpAt, 60 * MIN) }, { renew });
+  return true;
+}
+
+// Lam moi bang refresh token cua CHINH nguoi do. Hong thi bo phien: nguoi dung dang nhap lai.
+function renewSession(code, old) {
+  return once(`${code}|${owner().key}`, async () => {
+    const res = code === "ESIGN" ? await esignPost("refreshtoken", { refreshToken: old.refresh })
+      : await request("POST", `${PRODUCTS.WESIGN.base}/wesign/v1/auth/refresh-token`, { headers: { ClientID: env("WESIGN_CLIENT_ID"), "x-refresh-token": old.refresh }, reauth: false });
+    if (code === "ESIGN" ? saveEsign(res, undefined, old) : saveWesign(res, old)) return getSession(code)?.headers || null;
+    if (res.status && getSession(code) === old) dropSession(code); // loi mang thi giu lai de thu sau
+    return null;
+  });
+}
+async function personalHeaders(code) {
+  const s = getSession(code), now = Date.now();
+  if (s && s.exp > now + MARGIN) return s.headers;
+  if (s?.refresh && s.cap > now + MARGIN) { const h = await renewSession(code, s); if (h) return h; }
+  return null;
 }
 
 // Duong dan xac thuc: DANH SACH CHINH XAC cac API cap token (lay tu catalog.json), khong gan token vao chinh chung.
@@ -375,14 +405,14 @@ export async function authHeaders(code, pathname) {
     case "AMISCRM":
       return crmAuth();
     case "ESIGN": {
-      const c = fresh("ESIGN");
-      if (!c) fail("eSign chưa đăng nhập: gọi esign_login, rồi esign_verify_otp nếu MISA gửi mã OTP.");
-      return c.headers;
+      const h = await personalHeaders("ESIGN");
+      if (!h) fail(owner().personal ? "eSign chưa đăng nhập: gọi esign_login, rồi esign_verify_otp nếu MISA gửi mã OTP." : "Anh/chị chưa đăng nhập eSign: gọi esign_login để nhận đường dẫn trang đăng nhập.");
+      return h;
     }
     case "WESIGN": {
-      const c = fresh("WESIGN");
-      if (!c) fail("WeSign chưa đăng nhập: gọi wesign_login_url, đăng nhập trên trình duyệt, rồi gọi wesign_set_sid trong vòng 1 phút.");
-      return c.headers;
+      const h = await personalHeaders("WESIGN");
+      if (!h) fail(owner().personal ? "WeSign chưa đăng nhập: gọi wesign_login_url, đăng nhập trên trình duyệt, rồi gọi wesign_set_sid trong vòng 1 phút." : "Anh/chị chưa đăng nhập WeSign: gọi wesign_login_url để nhận đường dẫn trang đăng nhập.");
+      return h;
     }
     default:
       return {};
@@ -392,7 +422,7 @@ export async function authHeaders(code, pathname) {
 export function sessionState() {
   const now = Date.now();
   return Object.fromEntries(
-    Object.entries(cache)
+    [...Object.entries(cache), ...["ESIGN", "WESIGN"].map((k) => [k, getSession(k)])] // eSign, WeSign: chi phien cua chinh nguoi dang hoi
       .filter(([k, v]) => v && v.exp && v.headers)
       .map(([k, v]) => [k, `có token, còn ${Math.max(0, Math.round((v.exp - now) / MIN))} phút`]),
   );
@@ -424,10 +454,19 @@ setReauthHandler(async (url, oldHeaders) => {
   if (!k) return null;
   const path = new URL(url).pathname;
   if (isAuthPath(path)) return null; // chinh API lay token thi khong lam moi
+  if (k.code === "ESIGN" || k.code === "WESIGN") {
+    const s = getSession(k.code), sent = normHeaders(oldHeaders);
+    if (!s) return null;
+    const used = normHeaders(s.headers);
+    if (!["authorizationrm", "authorization"].some((x) => used[x] && used[x] === sent[x])) return { ...sent, ...used }; // lenh khac vua lam moi xong
+    if (Date.now() - s.at < 15000) return null;
+    if (!s.refresh) { dropSession(k.code); return null; } // can nguoi dung dang nhap lai (OTP / trinh duyet)
+    const h = await renewSession(k.code, s);
+    return h && { ...sent, ...normHeaders(h) };
+  }
   const cur = cache[k.key];
   if (cur && cur.at && Date.now() - cur.at < 15000) return null; // token vua cap, loi khong phai do het han
   delete cache[k.key];
-  if (k.code === "ESIGN" || k.code === "WESIGN") return null; // can nguoi dung dang nhap lai (OTP / trinh duyet)
   const fresh2 = await authHeaders(k.code, path.replace(/^.*?\/(itg\/meinvoice)/, "") || path);
   if (!fresh2 || !Object.keys(fresh2).length) return null;
   return { ...normHeaders(oldHeaders), ...normHeaders(fresh2) };

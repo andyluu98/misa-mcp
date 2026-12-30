@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { owner } from "./sessions.js";
 
 const warn = (m) => process.stderr.write(`[misa-mcp] ${m}\n`); // stdout la kenh MCP, chi ghi stderr
 
@@ -85,7 +86,7 @@ export const PRODUCTS = {
   MEINVOICEBOT: { name: "Xử lý hóa đơn (hóa đơn đầu vào)", base: BASE, need: ["XLHD_CLIENT_ID", "XLHD_TAXCODE", "XLHD_USERNAME", "XLHD_PASSWORD"] },
   AMISCRM: { name: "AMIS CRM", base: BASE, need: ["CRM_API_KEY", "CRM_APP_ID", "CRM_CONNECT_CODE"] },
   ASP: { name: "MISA ASP", base: BASE, need: ["ASP_CLIENT_ID", "ASP_ACCESS_CODE"] },
-  ESIGN: { name: "Chữ ký số từ xa eSign", base: BASE, need: ["ESIGN_CLIENT_ID", "ESIGN_CLIENT_SECRET", "ESIGN_USERNAME", "ESIGN_PASSWORD"] },
+  ESIGN: { name: "Chữ ký số từ xa eSign", base: BASE, need: ["ESIGN_CLIENT_ID", "ESIGN_CLIENT_SECRET", "ESIGN_USERNAME", "ESIGN_PASSWORD"], needServer: ["ESIGN_CLIENT_ID", "ESIGN_CLIENT_SECRET"] }, // may chu: tung nguoi tu nhap tai khoan cua minh
   WESIGN: { name: "Tài liệu điện tử WeSign", base: BASE, need: ["WESIGN_CLIENT_ID", "WESIGN_CLIENT_SECRET"] },
 };
 
@@ -93,7 +94,7 @@ export const allowWrite = () => env("MISA_ALLOW_WRITE", "0") === "1";
 
 export function configured(code) {
   const p = PRODUCTS[code];
-  const missing = p.need.filter((k) => !env(k));
+  const missing = ((!owner().personal && p.needServer) || p.need).filter((k) => !env(k));
   return { ok: missing.length === 0, missing };
 }
 

@@ -13,6 +13,8 @@ import { createServer, surviveErrors, siteName } from "./index.js";
 import { UserStore, Principal, dataDir } from "./users.js";
 import { AuditLog } from "./audit.js";
 import { OAuthProvider, redirectAllowed } from "./oauth.js";
+import { mountSigning } from "./sign-pages.js";
+import { prune as pruneSigning } from "./sessions.js";
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -50,14 +52,14 @@ export class Counter {
   wait(k) { return Math.max(1, Math.ceil(((this.live(k)?.end || 0) - Date.now()) / 1000)); }
 }
 
-const CSS = "body{font-family:system-ui,'Segoe UI',sans-serif;background:#eef2f6;color:#14243d;margin:0;display:grid;place-items:center;min-height:100vh}main{background:#fff;max-width:420px;margin:16px;padding:28px 28px 24px;border-radius:12px;box-shadow:0 2px 14px #14243d22}h1{font-size:21px;line-height:1.35;margin:0 0 12px}p{line-height:1.55;margin:0 0 14px}label{display:block;font-weight:600;margin-bottom:6px}input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #7b8798;border-radius:8px}button{margin-top:14px;width:100%;padding:12px;font-size:16px;font-weight:600;color:#fff;background:#0a6470;border:0;border-radius:8px;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #f0a92e;outline-offset:2px}.loi{background:#fdecea;color:#8c1d18;padding:10px 12px;border-radius:8px}.nho{font-size:14px;color:#47556b;margin:16px 0 0}";
-function page(res, status, title, inner, head = "") {
+const CSS = "body{font-family:system-ui,'Segoe UI',sans-serif;background:#eef2f6;color:#14243d;margin:0;display:grid;place-items:center;min-height:100vh}main{background:#fff;max-width:420px;margin:16px;padding:28px 28px 24px;border-radius:12px;box-shadow:0 2px 14px #14243d22;overflow-wrap:anywhere}h1{font-size:21px;line-height:1.35;margin:0 0 12px}p{line-height:1.55;margin:0 0 14px}label{display:block;font-weight:600;margin-bottom:6px}input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid #7b8798;border-radius:8px}input[type=radio]{width:auto}button{margin-top:14px;width:100%;padding:12px;font-size:16px;font-weight:600;color:#fff;background:#0a6470;border:0;border-radius:8px;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #f0a92e;outline-offset:2px}.loi{background:#fdecea;color:#8c1d18;padding:10px 12px;border-radius:8px}.nho{font-size:14px;color:#47556b;margin:16px 0 0}";
+function page(res, status, title, inner, head = "", script = "") {
   const nonce = crypto.randomBytes(16).toString("base64");
   res.status(status).set({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
-  }).send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head}<title>${esc(title)}</title><style nonce="${nonce}">${CSS}</style></head><body><main><h1>${esc(title)}</h1>${inner}</main></body></html>`);
+    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}';${script ? ` script-src 'nonce-${nonce}'; connect-src 'self';` : ""} form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  }).send(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${head}<title>${esc(title)}</title><style nonce="${nonce}">${CSS}</style></head><body><main><h1>${esc(title)}</h1>${inner}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`);
 }
 function loginPage(res, { id, client, redirectUri, error, status = 200 }, site) {
   const to = new URL(redirectUri);
@@ -131,6 +133,8 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
     page(res, 200, "Đã kết nối", `<p>Đang quay lại Claude. Nếu trang không tự chuyển, <a href="${esc(to)}">bấm vào đây</a>.</p>`, `<meta http-equiv="refresh" content="0;url=${esc(to)}">`);
   });
 
+  mountSigning(app, { store, audit, page, esc, publicUrl: cfg.publicUrl, fails: loginFails });
+
   // ---- /mcp ----
   const origins = new Set([cfg.publicUrl.origin, "https://claude.ai", "https://claude.com"]);
   const metaUrl = getOAuthProtectedResourceMetadataUrl(mcpUrl);
@@ -196,6 +200,7 @@ export function buildApp(cfg = serverConfig(), { dir = dataDir() } = {}) {
 
   // Don phien: het viec 60 phut, hoac nguoi dung vua bi khoa.
   const sweep = () => {
+    pruneSigning(); // phien eSign, WeSign cua nguoi vua bi khoa hoac vua doi ma
     for (const [sid, s] of sessions) {
       let off = true;
       try { off = !!store.why(store.get(s.user)); } catch { /* tep hong: dong phien */ }

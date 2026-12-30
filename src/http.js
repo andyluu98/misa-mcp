@@ -2,6 +2,7 @@
 // Luu y: stdout la kenh MCP stdio, khong bao gio console.log o day (chi dung stderr neu can).
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { secretValues } from "./config.js";
+import { owner } from "./sessions.js";
 
 // Node mac dinh chi cho 250 ms cho moi dia chi khi ten mien co ca IPv4 va IPv6. May chu khong co IPv6 ma rot mot goi tin
 // la bao ETIMEDOUT ngay (do that 30/12/2026: 7/190 lan hong; cho 5 giay: 0/188).
@@ -20,7 +21,7 @@ const OTP_MAX = 3;
 const LIMITS = [
   { name: "meinvoice-10/60s", re: /\/itg\/meinvoice\/(invoice|invoiceweb|receipt123)\/(token|templates)/i, max: 10, windowMs: 60000 },
   { name: "wesign-auth-10/60s", re: /\/wesign\/v1\/auth\//i, max: 10, windowMs: 60000 },
-  { name: "otp-esign", strict: true, re: /\/esign\/v1\/auth\/(?:login-api|resend-otp-auth)\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
+  { name: "otp-esign", perOwner: true, strict: true, re: /\/esign\/v1\/auth\/(?:login-api|resend-otp-auth)\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
   { name: "otp-meinvoice-invoice", strict: true, re: /\/itg\/meinvoice\/invoice\/token\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
   { name: "otp-meinvoice-invoiceweb", strict: true, re: /\/itg\/meinvoice\/invoiceweb\/token\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
   { name: "otp-meinvoice-receipt123", strict: true, re: /\/itg\/meinvoice\/receipt123\/token\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
@@ -52,8 +53,9 @@ async function throttle(url) {
     const now = Date.now();
     let wait = 0, strict = false;
     const arrs = lims.map((l) => {
-      const arr = (hits.get(l.name) || []).filter((t) => now - t < l.windowMs);
-      hits.set(l.name, arr);
+      const name = l.perOwner ? `${l.name}|${owner().key}` : l.name; // eSign: moi nguoi mot tai khoan, khong de nguoi nay lam het luot cua nguoi kia
+      const arr = (hits.get(name) || []).filter((t) => now - t < l.windowMs);
+      hits.set(name, arr);
       if (arr.length >= l.max) {
         wait = Math.max(wait, arr[0] + l.windowMs - now + 50);
         if (l.strict) strict = true;
@@ -113,14 +115,16 @@ function redirectMessage(status, location, base) {
   return `MISA trả về chuyển hướng HTTP ${status} tới máy chủ "${host}". MCP không đi theo chuyển hướng để tránh gửi token hoặc lệnh ghi sang máy chủ khác; hãy kiểm tra MISA_BASE_URL hoặc đường dẫn.`;
 }
 
-async function once(method, url, headers, body, timeoutMs) {
+async function once(method, url, headers, body, timeoutMs, binary) {
+  const form = body instanceof FormData;
+  if (form) headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k !== "content-type")); // fetch tu dat boundary
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method,
       headers,
-      body: body === undefined || body === null ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      body: body === undefined || body === null ? undefined : typeof body === "string" || form ? body : JSON.stringify(body),
       signal: ctrl.signal,
       redirect: "manual", // KHONG tu theo chuyen huong: tranh gui X-MISA-AccessToken/ClientID toi host khac hoac phat lai lenh ghi (307/308)
     });
@@ -128,7 +132,13 @@ async function once(method, url, headers, body, timeoutMs) {
       try { await res.body?.cancel(); } catch { /* bo qua */ }
       return { status: res.status, data: { _error: redirectMessage(res.status, res.headers.get("location"), url), _redirect: true }, res };
     }
-    const text = await res.text();
+    let text;
+    if (binary) {
+      // API tai tep: MISA co the tra JSON (noi dung base64) hoac tra thang tep nhi phan.
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (!/^\s*["[{]/.test(buf.subarray(0, 64).toString("latin1"))) return { status: res.status, data: { _file: buf, contentType: res.headers.get("content-type") || "" }, res };
+      text = buf.toString("utf8");
+    } else text = await res.text();
     let data;
     try {
       data = JSON.parse(text);
@@ -147,7 +157,7 @@ async function once(method, url, headers, body, timeoutMs) {
 // options: headers, body, timeoutMs,
 //   retry: true/false. Mac dinh true chi voi GET (an toan); POST doc phai truyen retry:true, lenh ghi KHONG BAO GIO tu lap lai.
 //   reauth: true/false (mac dinh true): khi gap 401/token het han thi lam moi token 1 lan (neu auth.js da dang ky).
-export async function request(method, url, { headers = {}, body, timeoutMs = 60000, retry, reauth = true } = {}) {
+export async function request(method, url, { headers = {}, body, timeoutMs = 60000, retry, reauth = true, binary = false } = {}) {
   const m = String(method).toUpperCase();
   const otp = isOtpUrl(url); // API co the gui OTP: khong bao gio tu lap lai / lam moi token
   const canRetry = otp ? false : retry === undefined ? m === "GET" : !!retry;
@@ -162,7 +172,7 @@ export async function request(method, url, { headers = {}, body, timeoutMs = 600
       if (!out) return { status: 0, data: limited };
       break; // dang lap lai / lam moi token thi tra ket qua lan truoc
     }
-    const r = await once(m, url, h, body, timeoutMs);
+    const r = await once(m, url, h, body, timeoutMs, binary);
     out = { status: r.status, data: r.data };
 
     // Het han token: lam moi 1 lan. 401 = MISA tu choi truoc khi xu ly nen an toan cho ca lenh ghi;

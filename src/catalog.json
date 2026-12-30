@@ -7316,7 +7316,7 @@
      "body_example": "{\n \"refreshToken\": \"<refreshtoken>\"\n}",
      "read": true,
      "callable": false,
-     "note": "MCP không tự làm mới token eSign; khi hết hạn hãy gọi lại công cụ esign_login (rồi esign_verify_otp nếu cần)."
+     "note": "MCP tự làm mới phiên eSign của từng người khi hết hạn; làm mới không được thì gọi lại esign_login."
     },
     {
      "id": "ESIGN:3",
@@ -7414,7 +7414,7 @@
      "body_example": "{\n \"userName\": \"user@example.com\",\n \"language\": \"en-US\"\n}",
      "read": false,
      "callable": false,
-     "note": "API này gửi mã OTP tới người dùng nên MCP không cho gọi tự do (tránh gửi tin nhắn liên tục). Muốn nhận OTP mới hãy dùng công cụ esign_login."
+     "note": "API này gửi mã OTP tới người dùng nên MCP không cho gọi tự do (tránh gửi tin nhắn liên tục). Muốn nhận OTP mới: dùng công cụ esign_gui_lai_otp (máy cá nhân) hoặc nút Gửi lại mã trên trang đăng nhập (máy chủ)."
     },
     {
      "id": "ESIGN:5",
@@ -7805,7 +7805,7 @@
      "body_example": "",
      "read": true,
      "callable": false,
-     "note": "MCP không tự làm mới token WeSign; khi hết hạn hãy đăng nhập lại bằng wesign_login_url rồi wesign_set_sid."
+     "note": "MCP tự làm mới phiên WeSign của từng người khi hết hạn; làm mới không được thì đăng nhập lại bằng wesign_login_url."
     },
     {
      "id": "WESIGN:4",

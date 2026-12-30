@@ -91,11 +91,11 @@ NOT_CALLABLE = {
     K("MEINVOICEBOT", "POST", "/meinvoicebot/v1/auth/jwttoken", "Lấy JWT Token"): "MCP tự xác thực Xử lý hóa đơn (validateuser rồi jwttoken), không cần gọi API này.",
     K("AMISCRM", "POST", "/amiscrm/v1/Account", "Lấy token"): "MCP tự lấy và làm mới token AMIS CRM, không cần gọi API này.",
     K("ESIGN", "POST", "/esign/v1/auth/login-api", "Lấy token"): "Dùng công cụ esign_login (có thể gửi OTP về điện thoại/email, giới hạn tối đa 3 lần/10 phút); không gọi qua lệnh gọi chung.",
-    K("ESIGN", "POST", "/esign/v1/auth/refreshtoken", "Làm mới access token"): "MCP không tự làm mới token eSign; khi hết hạn hãy gọi lại công cụ esign_login (rồi esign_verify_otp nếu cần).",
+    K("ESIGN", "POST", "/esign/v1/auth/refreshtoken", "Làm mới access token"): "MCP tự làm mới phiên eSign của từng người khi hết hạn; làm mới không được thì gọi lại esign_login.",
     K("ESIGN", "POST", "/esign/v1/auth/two-factor-auth", "Xác thực 2 lớp (OTP)"): "Dùng công cụ esign_verify_otp (nhập mã OTP); không gọi qua lệnh gọi chung.",
-    K("ESIGN", "POST", "/esign/v1/auth/resend-otp-auth", "Gửi lại mã OTP"): "API này gửi mã OTP tới người dùng nên MCP không cho gọi tự do (tránh gửi tin nhắn liên tục). Muốn nhận OTP mới hãy dùng công cụ esign_login.",
+    K("ESIGN", "POST", "/esign/v1/auth/resend-otp-auth", "Gửi lại mã OTP"): "API này gửi mã OTP tới người dùng nên MCP không cho gọi tự do (tránh gửi tin nhắn liên tục). Muốn nhận OTP mới: dùng công cụ esign_gui_lai_otp (máy cá nhân) hoặc nút Gửi lại mã trên trang đăng nhập (máy chủ).",
     K("WESIGN", "POST", "/wesign/v1/auth/credentials", "Lấy access token"): "Dùng công cụ wesign_login_url để tạo link đăng nhập, rồi wesign_set_sid để đổi SID lấy token; không gọi qua lệnh gọi chung.",
-    K("WESIGN", "POST", "/wesign/v1/auth/refresh-token", "Làm mới access token"): "MCP không tự làm mới token WeSign; khi hết hạn hãy đăng nhập lại bằng wesign_login_url rồi wesign_set_sid.",
+    K("WESIGN", "POST", "/wesign/v1/auth/refresh-token", "Làm mới access token"): "MCP tự làm mới phiên WeSign của từng người khi hết hạn; làm mới không được thì đăng nhập lại bằng wesign_login_url.",
 }
 # Sua path sai trong tai lieu goc (kiem chung bang mo ta/body cua chinh endpoint): khoa theo path SAI -> path dung.
 PATH_FIXES = {

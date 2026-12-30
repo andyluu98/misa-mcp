@@ -208,7 +208,7 @@ test("eSign: chua dang nhap -> huong dan; dang nhap that bai khong luu; thanh co
 });
 
 test("eSign: expiresIn khong hop le -> dung han mac dinh 24 gio", async () => {
-  handler = (u) => (/login-api$/.test(u) ? { json: { Success: true, data: { accessToken: tok(11), expiresIn: "rac" } } } : null);
+  handler = (u) => (/login-api$/.test(u) ? { json: { Success: true, data: { remoteSigningAccessToken: tok(11), expiresIn: "rac" } } } : null);
   await auth.esignLogin();
   assert.match(auth.sessionState().ESIGN, /còn 14\d\d phút/);
 });
