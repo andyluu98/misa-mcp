@@ -13,7 +13,7 @@ import { makeLink } from "./sign-pages.js";
 // Goi chung (misa_call, misa_call_endpoint) khong duoc ghi vao eSign, WeSign: ban xem truoc chung khong cho thay ten tep that, chu chung thu
 // hay du nguoi nhan, va cac API tep can dang gui rieng. Khop theo duong dan vi moi san pham dung chung mot may chu MISA.
 export function genericBlocked(p, read) {
-  const m = /(?:^|\/)(esign|wesign)\//i.exec(String(p).split("?")[0]);
+  const m = /(?:^|\/)(esign|wesign)\//i.exec((p = String(p).split("?")[0].replace(/%2f/gi, "/"))); // tham so duong dan bi ma hoa dau gach cheo
   if (!m || (read && !/\/file\/download/i.test(p))) return null;
   return m[1].toLowerCase() === "esign"
     ? "Ký số eSign chỉ thực hiện qua ky_so_tep (đưa tệp vào), esign_ky_tep và esign_ket_qua để người dùng thấy rõ tệp, mã băm và chủ chứng thư trước khi ký. Lệnh KHÔNG được gửi."
@@ -45,13 +45,13 @@ export function writeLocal(f, dir) {
 }
 const outDir = (f) => f.thu_muc || env("MISA_THU_MUC_TEP", path.join(os.homedir(), "Downloads"));
 // Giao tep: may ca nhan ghi ra dia, may chu cap duong dan tai rieng cho nguoi nay.
-function deliver(f) {
+function deliver(f, link) {
   if (S.owner().personal) {
     // Thu muc cua tep goc khong ghi duoc (o dia chi doc, tep dinh kem...): luu vao thu muc tai ve, khong de mat tep da ky.
     if (!f.da_luu) try { f.da_luu = writeLocal(f, outDir(f)); } catch (e) { if (!f.thu_muc) throw e; f.da_luu = writeLocal(f, outDir({})); }
     return { ten: f.ten, sha256: f.sha, da_luu_tai: f.da_luu };
   }
-  return { ten: f.ten, sha256: f.sha, tai_ve: makeLink(S.owner(), "tai-xuong", { tep: f.id }), ghi_chu: "Gửi đường dẫn cho người dùng mở trên trình duyệt (30 phút, cần mã cá nhân của họ). Tệp được giữ tối đa 12 giờ và mất khi máy chủ khởi động lại." };
+  return { ten: f.ten, sha256: f.sha, tai_ve: link("tai-xuong", { tep: f.id }), ghi_chu: "Gửi đường dẫn cho người dùng mở trên trình duyệt (30 phút, cần mã cá nhân của họ). Tệp được giữ tối đa 12 giờ và mất khi máy chủ khởi động lại." };
 }
 
 // ctx: { principal, safe, confirm({ spec, message, preview, confirm_token }) -> null | ket qua tra thang, audit() , log(them) }
@@ -72,6 +72,8 @@ export function registerSigning(server, ctx) {
   const FLOW = " Lần đầu gọi không kèm confirm_token để nhận bản xem trước; trình bày cho người dùng, chờ họ đồng ý rồi gọi lại đúng nội dung kèm confirm_token.";
   const Id = z.string().regex(/^[0-9A-Za-z-]{8,64}$/, "Mã không hợp lệ");
   const personal = !principal;
+  // Duong dan chi song khi nguoi xin con dung quyen da dung de xin no.
+  const linker = (check) => (viec, extra) => makeLink(S.owner(), viec, () => { try { check(); return true; } catch { return false; } }, extra);
 
   // ---- Tep ----
   const fileScope = () => { if (!principal) return; try { need("ghi", "ky_so"); } catch { need("ghi", "tai_lieu_ky"); } };
@@ -84,14 +86,14 @@ export function registerSigning(server, ctx) {
   }, ({ viec, duong_dan, tep }) => safe(async () => {
     fileScope();
     if (viec === "them") {
-      if (!personal) return { duong_dan: makeLink(S.owner(), "tai-len"), huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt, nhập mã cá nhân và chọn tệp (hiệu lực 10 phút). Xong thì gọi ky_so_tep với viec = ds để lấy mã tệp." };
+      if (!personal) return { duong_dan: linker(fileScope)("tai-len"), huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt, nhập mã cá nhân và chọn tệp (hiệu lực 10 phút). Xong thì gọi ky_so_tep với viec = ds để lấy mã tệp." };
       if (!duong_dan) throw new Error("Thiếu duong_dan.");
       return S.fileView(readLocal(duong_dan));
     }
     if (viec === "ds") { S.prune(); return { tep: [...S.box().files.values()].map(S.fileView) }; }
     if (!tep) throw new Error("Thiếu mã tệp.");
     const f = S.getFile(tep);
-    if (viec === "lay") return deliver(f);
+    if (viec === "lay") return deliver(f, linker(fileScope));
     S.box().files.delete(f.id);
     return { da_bo: f.ten };
   }));
@@ -102,7 +104,7 @@ export function registerSigning(server, ctx) {
   tool("esign_login", personal
     ? "eSign: đăng nhập bằng tài khoản trong cấu hình. Nếu MISA gửi OTP, gọi tiếp esign_verify_otp."
     : "eSign: tạo đường dẫn trang đăng nhập riêng của người dùng. Người dùng tự nhập tài khoản, mật khẩu, OTP trên trang đó; TUYỆT ĐỐI không hỏi hay nhận mật khẩu, OTP trong khung chat.", {}, "ESIGN", K, async () => {
-    if (!personal) return { duong_dan: makeLink(S.owner(), "esign"), dang_dang_nhap: S.getSession("ESIGN")?.user?.tai_khoan, huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt (10 phút, dùng một lần). Không nhận mật khẩu hay OTP trong chat." };
+    if (!personal) return { duong_dan: linker(() => need(...K))("esign"), dang_dang_nhap: S.getSession("ESIGN")?.user?.tai_khoan, huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt (10 phút, dùng một lần). Không nhận mật khẩu hay OTP trong chat." };
     const old = S.getSession("ESIGN"), r = await auth.esignLogin();
     if (S.getSession("ESIGN") && S.getSession("ESIGN") !== old) return account();
     if (auth.esignNeedsOtp(r)) return { can_otp: true, huong_dan: "MISA yêu cầu mã xác thực 2 lớp. Hỏi người dùng mã rồi gọi esign_verify_otp (otp_type 0 = mã qua tin nhắn hoặc email, 1 = mã trong ứng dụng)." };
@@ -125,7 +127,7 @@ export function registerSigning(server, ctx) {
 
   const wait = z.number().int().min(0).max(50).optional().describe("Số giây chờ người dùng duyệt trên điện thoại (mặc định 40, tối đa 50)");
   const jobOut = (j) => {
-    if (j.trang_thai === "xong") j.ket_qua = j.files.map(deliver);
+    if (j.trang_thai === "xong") j.ket_qua = j.files.map((f) => deliver(f, linker(() => need(...K))));
     note({ giao_dich: j.id, trang_thai_ky: j.trang_thai });
     return E.jobView(j);
   };
@@ -141,7 +143,7 @@ export function registerSigning(server, ctx) {
     const prep = confirm_token ? E.findPrep(args) : await E.prepare(args);
     if (!prep) return { executed: false, error: "Bản xem trước không còn (đã dùng, quá 10 phút, đổi nội dung hoặc đăng nhập lại eSign). CHƯA ký gì. Gọi lại không kèm confirm_token để xem trước mới." };
     if (prep.can_chon_chung_thu) return prep;
-    const stop = await ctx.confirm({ spec: E.signSpec(prep), lock: { viec: "esign_ky", chung_thu: prep.cert.chung_thu, tep: prep.docs.map((d) => d.sha) }, message: E.signMessage(prep), preview: E.signPreview(prep), confirm_token });
+    const stop = await ctx.confirm({ spec: E.signSpec(prep), lock: { viec: "esign_ky", chung_thu: prep.cert.chung_thu, tep: prep.docs.map((d) => d.sha).sort() }, message: E.signMessage(prep), preview: E.signPreview(prep), confirm_token });
     if (stop) { if (stop.declined) E.dropPrep(args); return stop; }
     const j = await E.sign(args, prep, (job) => gate(...K, { giao_dich: job.id, ky_so: { tai_khoan: prep.user.tai_khoan, chung_thu: prep.cert.chung_thu, chu_chung_thu: prep.cert.chu, tep: prep.docs.map((d) => ({ ten: d.ten, sha256: d.sha, ma_bam: d.hash.digest })) } }));
     if (j.trang_thai === "that_bai") onDone(j);
@@ -159,7 +161,7 @@ export function registerSigning(server, ctx) {
     : "WeSign: tạo đường dẫn trang đăng nhập riêng của người dùng. Người dùng đăng nhập trên trình duyệt; không nhận mật khẩu hay sid trong khung chat.", {
     redirect_uri: z.string().url().refine((u) => u.startsWith("https://"), "redirect_uri phải là URL https").optional(),
   }, null, T, async ({ redirect_uri = "https://www.misa.vn" }) => {
-    if (!personal) { ready("WESIGN"); return { duong_dan: makeLink(S.owner(), "wesign"), huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt (10 phút, dùng một lần)." }; }
+    if (!personal) { ready("WESIGN"); return { duong_dan: linker(() => need(...T))("wesign"), huong_dan: "Đưa đường dẫn cho người dùng mở trên trình duyệt (10 phút, dùng một lần)." }; }
     const allowed = new Set(["www.misa.vn", "misa.vn", "amisapp.misa.vn", ...String(env("WESIGN_REDIRECT_HOSTS", "")).split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)]);
     const u = new URL(redirect_uri);
     if (u.protocol !== "https:" || u.username || u.password || !allowed.has(u.hostname.toLowerCase())) {
@@ -221,6 +223,6 @@ export function registerSigning(server, ctx) {
   });
   tool("wesign_tai_ban_ky", "WeSign: tải bản đã ký của một tài liệu đã hoàn thành (tai_lieu), hoặc một tệp theo mã tệp trong luồng ký (ma_tep).", { tai_lieu: Id.optional(), ma_tep: Id.optional() }, "WESIGN", T, async (a) => {
     if (!a.tai_lieu === !a.ma_tep) throw new Error("Truyền một trong hai: tai_lieu hoặc ma_tep.");
-    return deliver(await W.download(a));
+    return deliver(await W.download(a), linker(() => need(...T)));
   });
 }

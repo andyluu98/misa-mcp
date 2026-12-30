@@ -5,7 +5,7 @@ import path from "node:path";
 import { PRODUCTS } from "./config.js";
 import { request, unwrap } from "./http.js";
 import { authHeaders, misaMsg } from "./auth.js";
-import { box, getSession, getFile, addFile, assertRoom, checkFile, sha256 } from "./sessions.js";
+import { box, getSession, getFile, addFile, assertRoom, checkFile, heavy, sha256 } from "./sessions.js";
 
 const PREP_MS = 10 * 60e3; // bang han cua ma xac nhan
 const SIGN_MS = 120e3; // tai lieu: mot phien ky co hieu luc 120 giay
@@ -39,7 +39,7 @@ const esign = (method, p, body, opts) => api("ESIGN", method, `/esign/v1${p}`, b
 const bad = (what, res) => new Error(what + misaMsg(res));
 
 // ---- Chung thu ----
-const oneLine = (s, n = 120) => String(s ?? "").replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ").trim().slice(0, n);
+const oneLine = (s, n = 120) => String(s ?? "").replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]/g, " ").trim().slice(0, n);
 export function describeCert(raw) {
   const cert = pick(raw, "certificate"), out = { chung_thu: pick(raw, "keyAlias", "certAlias"), userId: pick(raw, "userId"), trang_thai: String(pick(raw, "keyStatus", "certStatus") ?? ""), raw: cert };
   const chain = pick(raw, "certificateChain", "certiticateChain"); // tai lieu MISA ghi "certiticateChain"
@@ -76,10 +76,11 @@ export function digestMatches(doc) {
 }
 const argKey = (a) => sha256(JSON.stringify([a.tep, a.chung_thu, a.vi_tri, a.ly_do, a.noi_ky, a.lien_he]));
 
-export async function prepare(args) {
+export const prepare = (args) => heavy(() => prepareNow(args));
+async function prepareNow(args) {
   const b = box();
   const files = [...new Set(args.tep)].map(getFile);
-  assertRoom(0);
+  assertRoom(files.reduce((n, f) => n + Math.ceil(f.buf.length / 3) * 4, 0)); // MISA tra lai tung tep dang base64: khong du cho thi dung truoc khi gui
   // Cung mot tep dang cho duyet hoac chua ro ket qua: khong mo giao dich thu hai.
   for (const j of b.jobs.values()) {
     if (Date.now() > j.at + SIGN_MS + 60e3 || !["cho_duyet", "khong_ro"].includes(j.trang_thai)) continue;
@@ -98,7 +99,7 @@ export async function prepare(args) {
   const user = getSession("ESIGN")?.user || {};
   const v = args.vi_tri || {};
   const pos = { trang: v.trang ?? 1, x: v.x ?? 50, y: v.y ?? 100, rong: v.rong ?? 200, cao: v.cao ?? 60 };
-  const mo_ta = { ky_boi: cert.chu, ly_do: args.ly_do || "Ký tài liệu", noi_ky: args.noi_ky || "Việt Nam", lien_he: args.lien_he || user.tai_khoan || cert.chu };
+  const mo_ta = { ky_boi: cert.chu, ly_do: oneLine(args.ly_do, 200) || "Ký tài liệu", noi_ky: oneLine(args.noi_ky) || "Việt Nam", lien_he: oneLine(args.lien_he) || user.tai_khoan || cert.chu };
   const docs = files.map((f) => ({ id: crypto.randomUUID(), tep: f.id, ten: f.ten, sha: f.sha, loai: f.loai, thu_muc: f.thu_muc, buf: f.buf }));
   const body = { certificate: cert.raw, certificateChain: cert.chain };
   for (const d of docs) (body[DOCS[d.loai]] ||= []).push({
@@ -145,8 +146,9 @@ export function signPreview(p) {
     vi_tri_chu_ky: p.docs.some((d) => d.loai !== "xml") ? p.pos : undefined, ...p.mo_ta,
   };
 }
-export const signMessage = (p) => ["KÝ SỐ các tệp sau? Chữ ký số có giá trị pháp lý, không thu hồi được.", `Chủ chứng thư: ${p.cert.chu}${p.cert.to_chuc ? ` (${p.cert.to_chuc})` : ""}`, `Chứng thư: ${p.cert.so_seri}, nhà cấp ${p.cert.nha_cap}, hết hạn ${p.cert.den.slice(0, 10)}`, `Tài khoản eSign: ${oneLine(p.user.tai_khoan) || "không rõ"}`, `Lý do: ${oneLine(p.mo_ta.ly_do, 200)}`,
-  ...p.docs.map((d, i) => `Tệp ${i + 1}: ${d.ten}\n  SHA-256 tệp gốc: ${d.sha}\n  Mã băm sẽ ký: ${d.hash.digest}`), "Sau khi đồng ý, mở ứng dụng MISA eSign trên điện thoại để duyệt trong 120 giây."].join("\n");
+export const signMessage = (p) => ["KÝ SỐ các tệp sau? Chữ ký số có giá trị pháp lý, không thu hồi được.", `Chủ chứng thư: ${p.cert.chu}${p.cert.to_chuc ? ` (${p.cert.to_chuc})` : ""}`, `Chứng thư: ${p.cert.so_seri}, nhà cấp ${p.cert.nha_cap}, hết hạn ${p.cert.den.slice(0, 10)}`, `Tài khoản eSign: ${oneLine(p.user.tai_khoan) || "không rõ"}`, `Lý do: ${p.mo_ta.ly_do}`, `Nơi ký: ${p.mo_ta.noi_ky}; liên hệ: ${oneLine(p.mo_ta.lien_he)}`,
+  ...(p.docs.some((d) => d.loai !== "xml") ? [`Vị trí chữ ký: trang ${p.pos.trang}, x ${p.pos.x}, y ${p.pos.y}, rộng ${p.pos.rong}, cao ${p.pos.cao}`] : []),
+  ...p.docs.map((d, i) => `Tệp ${i + 1}: ${d.ten}\n  SHA-256 tệp gốc: ${d.sha}\n  Mã băm sẽ ký: ${d.hash.digest}${d.khop ? "" : " (MISA không trả đủ dữ liệu để đối chiếu)"}`), "Sau khi đồng ý, mở ứng dụng MISA eSign trên điện thoại để duyệt trong 120 giây."].join("\n");
 
 // ---- Gui ky ----
 // `beforeSend()` ghi nhat ky va kiem lai quyen ngay truoc khi gui; nem loi thi khong gui.
@@ -220,7 +222,7 @@ export async function follow(j, waitSec, { onDone } = {}) {
     if (Date.now() + pollMs >= until) break;
     await sleep(pollMs);
   }
-  if (j.trang_thai === "da_ky_chua_gan") await (j.dang_gan ||= attach(j).finally(() => { delete j.dang_gan; }));
+  if (j.trang_thai === "da_ky_chua_gan") await (j.dang_gan ||= heavy(() => attach(j)).catch((e) => { j.loi = e.message; }).finally(() => { delete j.dang_gan; }));
   if (j.trang_thai === "that_bai") for (const d of j.docs) { delete d.hash; delete d.sig; }
   if (["xong", "that_bai", "qua_han"].includes(j.trang_thai) && j.bao !== j.trang_thai) { j.bao = j.trang_thai; onDone?.(j); }
   return j;

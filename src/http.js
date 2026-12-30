@@ -3,7 +3,7 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { secretValues } from "./config.js";
 import { owner } from "./sessions.js";
-import { beforeCall, afterCall, resetBlocks } from "./misa-block.js";
+import { beforeCall, afterCall, cancelCall, resetBlocks } from "./misa-block.js";
 
 // Node mac dinh chi cho 250 ms cho moi dia chi khi ten mien co ca IPv4 va IPv6. May chu khong co IPv6 ma rot mot goi tin
 // la bao ETIMEDOUT ngay (do that 30/12/2026: 7/190 lan hong; cho 5 giay: 0/188).
@@ -22,6 +22,7 @@ const OTP_MAX = 3;
 const LIMITS = [
   { name: "meinvoice-10/60s", re: /\/itg\/meinvoice\/(invoice|invoiceweb|receipt123)\/(token|templates)/i, max: 10, windowMs: 60000 },
   { name: "wesign-auth-10/60s", re: /\/wesign\/v1\/auth\//i, max: 10, windowMs: 60000 },
+  { name: "wesign-auth-moi-nguoi", perOwner: true, serverOnly: true, re: /\/wesign\/v1\/auth\//i, max: 4, windowMs: 60000 }, // luot tren la cua ca cong ty: khong de mot nguoi dung het
   { name: "otp-esign", perOwner: true, strict: true, re: /\/esign\/v1\/auth\/(?:login-api|resend-otp-auth)\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
   { name: "otp-meinvoice-invoice", strict: true, re: /\/itg\/meinvoice\/invoice\/token\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
   { name: "otp-meinvoice-invoiceweb", strict: true, re: /\/itg\/meinvoice\/invoiceweb\/token\/?(?:[?#]|$)/i, max: OTP_MAX, windowMs: OTP_WINDOW_MS },
@@ -49,7 +50,7 @@ function rateLimited(wait, strict) {
 
 // Tra ve null neu duoc gui; nguoc lai tra ve du lieu loi (KHONG gui request).
 async function throttle(url) {
-  const lims = LIMITS.filter((l) => l.re.test(url));
+  const lims = LIMITS.filter((l) => l.re.test(url) && !(l.serverOnly && owner().personal));
   if (!lims.length) return null;
   for (;;) {
     const now = Date.now();
@@ -169,14 +170,15 @@ export async function request(method, url, { headers = {}, body, timeoutMs = 600
   let reauthed = false;
   let out;
   for (let attempt = 1; ; attempt++) {
-    const limited = (await beforeCall(url, sleep)) || (await throttle(url));
+    let limited = await beforeCall(url, sleep, owner().key);
+    if (!limited && (limited = await throttle(url))) cancelCall(url, owner().key);
     if (limited) {
       if (!out) return { status: 0, data: limited };
       break; // dang lap lai / lam moi token thi tra ket qua lan truoc
     }
     const r = await once(m, url, h, body, timeoutMs, binary);
     out = { status: r.status, data: r.data };
-    if (afterCall(url, r.status, r.data)) break; // MISA bao qua luot goi hoac bi khoa: thu lai chi lam nang them
+    if (afterCall(url, r.status, r.data, owner().key)) break; // MISA bao qua luot goi hoac bi khoa: thu lai chi lam nang them
 
     // Het han token: lam moi 1 lan. 401 = MISA tu choi truoc khi xu ly nen an toan cho ca lenh ghi;
     // loi token trong than 200/400/403 chi thu lai voi lenh doc.
