@@ -286,8 +286,15 @@ function text(obj) {
 // Doc danh muc AMIS Ke toan (dung cho lop bao ve ghi). Doc trang: skip/take.
 async function amisktReadDict(data_type, take = 200, skip = 0) {
   const r = await callMisa({ product: "AMISKT", method: "POST", path: "/amiskt/v1/get_dictionary", body: { data_type, skip, take, last_sync_time: null, branch_id: null } });
-  const d = r.response?.Data;
-  return Array.isArray(d) ? d : [];
+  // "Khong doc duoc" khac voi "danh muc trong": tra [] khi loi se lam lop bao ve tuong ban ghi chua co san
+  // roi bao nham "da ghi thanh cong". Loi thi nem ra de noi goi khong ket luan.
+  const { Success: ok, Data: d } = r.response && typeof r.response === "object" ? r.response : {};
+  if (r.http_status === 200 && ![false, "false"].includes(ok)) {
+    if (Array.isArray(d)) return d;
+    if ([true, "true"].includes(ok) && (d === null || d === undefined || d === "")) return [];
+  }
+  const msg = r.response?.ErrorMessage || r.response?.Message || (typeof d === "string" ? d : "");
+  throw new Error(`Không đọc được danh mục AMIS (data_type ${data_type}, HTTP ${r.http_status})${msg ? ": " + clean(msg, 200) : ""}`);
 }
 
 // ---- Xac nhan bang nguoi that qua MCP elicitation (neu client ho tro) ----

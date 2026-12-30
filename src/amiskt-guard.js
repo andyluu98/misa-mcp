@@ -69,12 +69,14 @@ export async function prepareBody(pathname, body, readDict) {
   if (Array.isArray(items) && items.some((x) => x && !x.branch_id)) {
     const missing = items.filter((x) => x && !x.branch_id).length;
     if (isDict) {
-      const br = await guessBranch(readDict);
+      let br = null;
+      let readErr = null;
+      try { br = await guessBranch(readDict); } catch (e) { readErr = e; }
       if (br) {
         for (const x of items) if (x && !x.branch_id) x.branch_id = br.id;
         notes.push(`Đã tự điền branch_id=${br.id} (${br.source}) cho ${missing} bản ghi (AMIS bỏ qua không báo lỗi nếu thiếu trường này). Kiểm tra đúng chi nhánh trước khi xác nhận.`);
       } else {
-        notes.push("CẢNH BÁO: không tìm được branch_id. Bản ghi thiếu branch_id sẽ bị AMIS bỏ qua mà không báo lỗi. Đặt AMISKT_BRANCH_ID trong cấu hình.");
+        notes.push(`CẢNH BÁO: không tìm được branch_id${readErr ? ` (${readErr.message})` : ""}. Bản ghi thiếu branch_id sẽ bị AMIS bỏ qua mà không báo lỗi. Đặt AMISKT_BRANCH_ID trong cấu hình.`);
       }
     } else if (env(`${P}_BRANCH_ID`)) {
       for (const x of items) if (x && !x.branch_id) x.branch_id = env(`${P}_BRANCH_ID`);
@@ -198,6 +200,7 @@ export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs 
   const deadline = start + maxMs;
   const found = new Set();
   let timedOut = false;
+  let readErr = null;
   const check = async (until) => {
     const { rows, complete } = await rowsFor(readDict, todo.map((k) => wants[k]), until);
     for (const k of todo) if (rows[wants[k].dt].some((r) => rowMatches(r, wants[k]))) found.add(k);
@@ -221,9 +224,18 @@ export async function verifyWrite(pathname, body, readDict, { tries = 5, waitMs 
     const wait = i ? waitMs : Math.max(0, firstAt - Date.now());
     if (Date.now() + wait >= deadline) { timedOut = true; break; }
     await sleep(wait);
-    const complete = await check(deadline);
+    let complete;
+    try {
+      complete = await check(deadline);
+      readErr = null;
+    } catch (e) {
+      readErr = e; // MISA loi nhat thoi: thu lai o moc sau
+      continue;
+    }
     if (!complete && found.size < todo.length) { timedOut = true; break; }
   }
+  // Lan doc cuoi van loi: khong biet ban ghi da vao hay chua, bao loi thay vi ket luan "khong thay".
+  if (readErr && found.size < todo.length) throw readErr;
   const waited = Date.now() - start; // thoi gian that, gom ca thoi gian doc
   const extra = already ? ` (${already} bản ghi đã có sẵn trước khi ghi, không tính)` : "";
   return found.size === todo.length
